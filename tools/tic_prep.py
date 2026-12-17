@@ -28,8 +28,11 @@ can:
   flash, instead of copying it.
 - Bank 0 (sprites, map, sound, palette...) is written as the engine has it
   in memory after loading the cart, in two chunks of type 30: the core
-  reads it in place, from the flash, instead of copying it (82 KB). Other
-  banks' data is dropped (the core keeps bank 0 only).
+  reads it in place, from the flash, instead of copying it (82 KB). A PRO
+  cart's banks 1-7 are written the same way, each in a chunk of type 29
+  and one of type 28 (the chunk's bank field the bank's): the core reads
+  the one a cart sync()s to from the flash too, and copies it only if the
+  cart writes to it.
 - The deprecated GIF cover is dropped (it is only the picture the studio
   shows); everything else is copied as it was.
 - A Fennel cart is turned into Lua first, by Fennel's own compiler
@@ -67,6 +70,7 @@ CHUNK = dict(DUMMY=0, TILES=1, SPRITES=2, COVER_DEP=3, MAP=4, CODE=5, FLAGS=6, S
 CHUNK_NAME = {v: k for k, v in CHUNK.items()}
 LUA_BYTECODE = 31          # not TIC-80's: the core's (third_party/tic80/src/cart.c)
 BANK_IMAGE = 30            # not TIC-80's either: bank 0 as it is in memory, in two pieces
+BANK_MORE_LO, BANK_MORE_HI = 29, 28   # banks 1-7 so too, the chunk's bank field the bank's
 PIECE = 65535              # bytes of bytecode a chunk
 BANK_SIZE = 65536
 
@@ -250,9 +254,10 @@ def convert_old_patterns(b):
     return b
 
 
-def bank_image(chunks):
-    """bank 0 as tic_cart_load leaves it in memory (src/cart.c, with
-    BUILD_DEPRECATED); checked against the engine byte for byte
+def bank_image(chunks, which=0):
+    """a bank (0 unless said) as tic_cart_load leaves it in memory
+    (src/cart.c, with BUILD_DEPRECATED; only bank 0 gets the DB16 palette of
+    a cart without one); bank 0 checked against the engine byte for byte
     (build/ticrun --dump-bank)"""
     b = bytearray(BANK_BYTES)
 
@@ -262,17 +267,17 @@ def bank_image(chunks):
         b[off:off + n] = payload[:n]
 
     for ctype, bank, payload in chunks:          # palettes first, as cart.c
-        if bank:
+        if bank != which:
             continue
         if ctype == CHUNK["PALETTE"]:
             put(ctype, payload)
         elif ctype == CHUNK["DEFAULT"]:
             b[82264:82264 + len(SWEETIE16)] = SWEETIE16
             b[65344:65344 + len(WAVEFORMS)] = WAVEFORMS
-    if not any(b[82264:82312]):
+    if which == 0 and not any(b[82264:82312]):
         b[82264:82264 + len(DB16)] = DB16
     for ctype, bank, payload in chunks:
-        if bank:
+        if bank != which:
             continue
         if ctype == CHUNK["PATTERNS_DEP"]:
             put(CHUNK["PATTERNS"], payload)
@@ -475,10 +480,10 @@ def problems(chunks, code):
                    f"and {', '.join(sorted(TRANSLATED))} turned into Lua")
     if len(code) > BANK_SIZE:
         out.append(f"{len(code)} bytes of code: over one 64 KB bank (a PRO cart): it fits only compiled (lupa)")
-    banks = sorted({b for t, b, p in chunks if b and t not in (CHUNK["LANG"], BANK_IMAGE, LUA_BYTECODE)})
+    banks = sorted({b for t, b, p in chunks if b and t in BANK_DATA})
     if banks:
         out.append(f"data in bank{'s' if len(banks) > 1 else ''} {', '.join(map(str, banks))} (a PRO cart): "
-                   "the core keeps bank 0")
+                   "kept only as tic_prep.py writes it, read from the flash (with --text the core keeps bank 0)")
     if any(t == CHUNK["BINARY"] for t, b, p in chunks):
         out.append("a WASM binary: the core has no WASM")
     inp = metatag(code, "input", comment_of(lang))
@@ -571,9 +576,16 @@ def save(chunks, code, path, bytecode=None, plain=False):
         # bank 0 as the engine has it in memory, read in place from the flash
         # (the core's TIC_CART_BANK_EXTERNAL): its data chunks are not needed,
         # nor other banks', which the core skips
-        chunks = [(t, b, p) for t, b, p in chunks if t not in BANK_DATA]
+        more = sorted({b for t, b, p in chunks if b and t in BANK_DATA})
         out += write_chunk(BANK_IMAGE, 0, image[:BANK_SPLIT])
         out += write_chunk(BANK_IMAGE, 1, image[BANK_SPLIT:])
+        # a PRO cart's other banks the same way, each read in place when the
+        # cart sync()s to it
+        for b in more:
+            other = bank_image(chunks, b)
+            out += write_chunk(BANK_MORE_LO, b, other[:BANK_SPLIT])
+            out += write_chunk(BANK_MORE_HI, b, other[BANK_SPLIT:])
+        chunks = [(t, b, p) for t, b, p in chunks if t not in BANK_DATA]
     for ctype, bank, payload in chunks:
         out += write_chunk(ctype, bank, payload)
     if bytecode:
@@ -649,6 +661,8 @@ def main():
                     warned_lupa = True
                 # a cart over 64 KB of code (a PRO cart) still fits as bytecode
                 why = [w for w in why if not (bc and "bytes of code" in w)]
+            if not a.text:
+                why = [w for w in why if "(a PRO cart): kept" not in w]   # its banks are kept
             n = save(chunks, code, out, bc, plain=a.text)
             print(f"{out}: {n} B ({source_lang}{' as Lua' if source_lang != lang else ''}"
                   f"{', compiled' if bc else ''})")

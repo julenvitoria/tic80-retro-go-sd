@@ -208,7 +208,9 @@ int main(int argc, char **argv)
     fseek(f, 0, SEEK_END);
     long size = ftell(f);
     fseek(f, 0, SEEK_SET);
-    void *data = malloc((size_t)size);
+    /* outside the counted heap: the console reads the cart where the
+       firmware maps it, from the flash, not from its heap */
+    void *data = __real_malloc((size_t)size);
     if (fread(data, 1, (size_t)size, f) != (size_t)size) { perror(cart); return 1; }
     fclose(f);
 

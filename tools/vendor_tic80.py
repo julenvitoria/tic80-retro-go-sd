@@ -53,6 +53,9 @@ build is checked against frame by frame. patches/tic80-console.patch:
 - TIC_CART_BANK_EXTERNAL: bank 0 read where the loaded cart has it, as
   tools/tic_prep.py writes it (two chunks of type 30, the bank as it is in
   memory); a cart without them, or one sync() writes to, gets a copy (82 KB).
+  A PRO cart's banks 1-7 so too (chunks 29 and 28, the chunk's bank field
+  the bank's): sync() reads them in place, copies one it writes to, and
+  reads a bank the cart has nothing in as zeros, as TIC-80 does.
 - Lua bytecode in chunks of type 31, loaded with lua_load a piece at a time
   (tools/tic_prep.py compiles the cart's Lua on the PC).
 - Lua's cast_num and lua_numbertointeger only defined if not already: with

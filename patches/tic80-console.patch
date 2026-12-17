@@ -92,10 +92,10 @@ index 6d48a72..867789a 100644
              core->data->error(core->data->data, lua_tostring(vm, -1));
              return false;
 diff --git a/third_party/tic80/src/cart.c b/third_party/tic80/src/cart.c
-index 6c28086..de0af36 100644
+index 6c28086..44dd48b 100644
 --- a/third_party/tic80/src/cart.c
 +++ b/third_party/tic80/src/cart.c
-@@ -59,6 +59,13 @@ typedef enum
+@@ -59,6 +59,16 @@ typedef enum
      CHUNK_LANG,         // 20
  } ChunkType;
  
@@ -103,13 +103,16 @@ index 6c28086..de0af36 100644
 +// TIC_CART_CODE_EXTERNAL (tic.h); other builds skip it as an unknown chunk.
 +#define CHUNK_LUA_BYTECODE 31
 +// Not TIC-80's either: bank 0 as it is in memory, in two pieces, for a build
-+// with TIC_CART_BANK_EXTERNAL (tic.h).
++// with TIC_CART_BANK_EXTERNAL (tic.h); banks 1-7 so too, each in a chunk 29
++// (below the split) and a 28 (from it), the chunk's bank field the bank's.
 +#define CHUNK_BANK_IMAGE 30
++#define CHUNK_BANK_MORE_LO 29
++#define CHUNK_BANK_MORE_HI 28
 +
  typedef struct
  {
  #if RETRO_IS_BIG_ENDIAN
-@@ -108,7 +115,7 @@ tic_cartridge* loadPngCart(png_buffer buffer)
+@@ -108,7 +118,7 @@ tic_cartridge* loadPngCart(png_buffer buffer)
  
      if(buf.data)
      {
@@ -118,7 +121,7 @@ index 6c28086..de0af36 100644
          tic_cart_load(cart, buf.data, buf.size);
          free(buf.data);
  
-@@ -120,7 +127,16 @@ tic_cartridge* loadPngCart(png_buffer buffer)
+@@ -120,7 +130,18 @@ tic_cartridge* loadPngCart(png_buffer buffer)
  
  void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
  {
@@ -127,6 +130,8 @@ index 6c28086..de0af36 100644
 +#endif
 +#if defined(TIC_CART_BANK_EXTERNAL)
 +    free(cart->banks);
++    for(s32 i = 0; i < TIC_BANKS; i++)
++        free(cart->more_copy[i]);
 +#endif
      memset(cart, 0, sizeof(tic_cartridge));
 +#if defined(TIC_CART_CODE_EXTERNAL)
@@ -135,7 +140,7 @@ index 6c28086..de0af36 100644
  
      if(size < (s32)sizeof(Chunk))
          return;
-@@ -144,6 +160,29 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+@@ -144,6 +165,38 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
              return;
      }
  
@@ -151,8 +156,17 @@ index 6c28086..de0af36 100644
 +            if(chunk->type == CHUNK_BANK_IMAGE && chunk->bank < 2 && chunkSize(chunk) <= end - ptr &&
 +               chunkSize(chunk) == (chunk->bank ? (s32)(sizeof(tic_bank) - TIC_BANK_SPLIT) : (s32)TIC_BANK_SPLIT))
 +                cart->bank_piece[chunk->bank] = ptr;
++            // banks 1-7: the piece below the split in a chunk 29, the rest in a 28
++            else if((chunk->type == CHUNK_BANK_MORE_LO || chunk->type == CHUNK_BANK_MORE_HI) && chunk->bank > 0 &&
++                    chunkSize(chunk) <= end - ptr &&
++                    chunkSize(chunk) == (chunk->type == CHUNK_BANK_MORE_HI ? (s32)(sizeof(tic_bank) - TIC_BANK_SPLIT)
++                                                                            : (s32)TIC_BANK_SPLIT))
++                cart->more_piece[chunk->bank][chunk->type == CHUNK_BANK_MORE_HI] = ptr;
 +            ptr += chunkSize(chunk);
 +        }
++        for(s32 i = 1; i < TIC_BANKS; i++)
++            if(!cart->more_piece[i][0] || !cart->more_piece[i][1])
++                cart->more_piece[i][0] = cart->more_piece[i][1] = NULL;
 +        if(!cart->bank_piece[0] || !cart->bank_piece[1])
 +        {
 +            cart->bank_piece[0] = cart->bank_piece[1] = NULL;
@@ -165,7 +179,7 @@ index 6c28086..de0af36 100644
      // Every copy stops at the end of the body: a truncated or foreign file must
      // not read past its buffer.
  #define LOAD_CHUNK(to) memcpy(&to, ptr, MIN(MIN((s32)sizeof(to), (s32)(chunk->size ? retro_le_to_cpu16(chunk->size) : TIC_BANK_SIZE)), (s32)(end - ptr)))
-@@ -159,6 +198,16 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+@@ -159,6 +212,16 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
              const Chunk* chunk = (Chunk*)ptr;
              ptr += sizeof(Chunk);
  
@@ -182,7 +196,7 @@ index 6c28086..de0af36 100644
              switch(chunk->type)
              {
                  case CHUNK_PALETTE:
-@@ -177,10 +226,14 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+@@ -177,10 +240,14 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
  #if defined(BUILD_DEPRECATED)
          // workaround to support ancient carts without palette
          // load DB16 palette if it not exists
@@ -199,7 +213,7 @@ index 6c28086..de0af36 100644
          }
  #endif
      }
-@@ -206,6 +259,29 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+@@ -206,6 +273,29 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
              const Chunk* chunk = (Chunk*)ptr;
              ptr += sizeof(Chunk);
  
@@ -229,7 +243,7 @@ index 6c28086..de0af36 100644
              switch(chunk->type)
              {
                  case CHUNK_TILES: LOAD_CHUNK(cart->banks[chunk->bank].tiles); break;
-@@ -226,9 +302,11 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+@@ -226,9 +316,11 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
                      code[chunk->bank] = (struct CodeChunk){MIN(chunkSize(chunk), (s32)(end - ptr)), (char*)ptr};
                      break;
  #if defined(BUILD_DEPRECATED)
@@ -242,7 +256,7 @@ index 6c28086..de0af36 100644
                  case CHUNK_COVER_DEP:
                  {
                      // workaround to load deprecated cover section
-@@ -238,8 +316,8 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+@@ -238,8 +330,8 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
                      {
                          if(image->width == TIC80_WIDTH && image->height == TIC80_HEIGHT)
                              for(s32 i = 0; i < TIC80_WIDTH * TIC80_HEIGHT; i++)
@@ -253,7 +267,7 @@ index 6c28086..de0af36 100644
  
                          gif_close(image);
                      }
-@@ -277,23 +355,61 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+@@ -277,23 +369,61 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
              RFOR(const struct BinaryChunk*, chunk, binary)
              if(chunk->size)
              {
@@ -321,7 +335,7 @@ index 6c28086..de0af36 100644
      }
      // if we have allocated the buffer from a PNG chunk
      if(chunk_cart)
-@@ -342,6 +458,11 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
+@@ -342,6 +472,11 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
  {
      u8* start = buffer;
  
@@ -333,7 +347,7 @@ index 6c28086..de0af36 100644
  #define SAVE_CHUNK(ID, FROM, BANK) saveChunk(buffer, ID, &FROM, sizeof(FROM), BANK)
  
      tic_waveforms defaultWaveforms = {0};
-@@ -350,7 +471,7 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
+@@ -350,7 +485,7 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
      memcpy(&defaultWaveforms, Waveforms, sizeof Waveforms);
      memcpy(&defaultPalettes, Sweetie16, sizeof Sweetie16);
  
@@ -342,7 +356,7 @@ index 6c28086..de0af36 100644
      {
          if(memcmp(&cart->banks[i].sfx.waveforms, &defaultWaveforms, sizeof defaultWaveforms) == 0 && memcmp(&cart->banks[i].palette, &defaultPalettes, sizeof defaultPalettes) == 0)
          {
-@@ -389,8 +510,12 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
+@@ -389,8 +524,12 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
      // The code is a string, but a cart can fill the buffer it lives in, and
      // strlen would then read on into the bank behind it: memchr stops at the
      // buffer's own end, and the chunk lengths come from what it found.
@@ -358,10 +372,10 @@ index 6c28086..de0af36 100644
      ptr = cart->code.data;
      s32 codeLeft = codeSize;
 diff --git a/third_party/tic80/src/cart.h b/third_party/tic80/src/cart.h
-index 98c1a80..f76bb04 100644
+index 98c1a80..873a1f4 100644
 --- a/third_party/tic80/src/cart.h
 +++ b/third_party/tic80/src/cart.h
-@@ -37,3 +37,17 @@ void tic_cart_load(tic_cartridge* rom, const u8* buffer, s32 size);
+@@ -37,3 +37,31 @@ void tic_cart_load(tic_cartridge* rom, const u8* buffer, s32 size);
  s32 tic_cart_save(const tic_cartridge* rom, u8* buffer);
  
  tic_cartridge* loadPngCart(png_buffer buffer);
@@ -378,9 +392,23 @@ index 98c1a80..f76bb04 100644
 +    return offset < (s32)TIC_BANK_SPLIT ? (u8*)cart->bank_piece[0] + offset
 +                                        : (u8*)cart->bank_piece[1] + offset - TIC_BANK_SPLIT;
 +}
++
++// the bytes of bank b at offset, as tic_cart_bank_at(); for banks 1-7 NULL
++// when the cart has nothing in that bank (zeros)
++static inline u8* tic_cart_bank_n_at(const tic_cartridge* cart, s32 b, s32 offset)
++{
++    if(b == 0)
++        return tic_cart_bank_at(cart, offset);
++    if(cart->more_copy[b])
++        return (u8*)cart->more_copy[b] + offset;
++    if(!cart->more_piece[b][0])
++        return NULL;
++    return offset < (s32)TIC_BANK_SPLIT ? (u8*)cart->more_piece[b][0] + offset
++                                        : (u8*)cart->more_piece[b][1] + offset - TIC_BANK_SPLIT;
++}
 +#endif
 diff --git a/third_party/tic80/src/core/core.c b/third_party/tic80/src/core/core.c
-index 8c89ce9..98211aa 100644
+index 8c89ce9..ccb1d79 100644
 --- a/third_party/tic80/src/core/core.c
 +++ b/third_party/tic80/src/core/core.c
 @@ -30,6 +30,9 @@
@@ -393,26 +421,41 @@ index 8c89ce9..98211aa 100644
  
  #include <assert.h>
  #include <string.h>
-@@ -238,25 +241,48 @@ void tic_api_sync(tic_mem* tic, u32 mask, s32 bank, bool toCart)
+@@ -238,25 +241,72 @@ void tic_api_sync(tic_mem* tic, u32 mask, s32 bank, bool toCart)
  
      assert(bank >= 0 && bank < TIC_BANKS);
  
++#if defined(TIC_CART_BANK_EXTERNAL)
++    if(bank == 0)
++    {
++        // bank 0 in place is read-only: written to, it is copied first
++        if(toCart && !tic->cart.banks && tic->cart.bank_piece[0])
++        {
++            if(!(tic->cart.banks = malloc(sizeof(tic_bank))))
++                return;
++            memcpy(tic->cart.banks, tic->cart.bank_piece[0], TIC_BANK_SPLIT);
++            memcpy((u8*)tic->cart.banks + TIC_BANK_SPLIT, tic->cart.bank_piece[1], sizeof(tic_bank) - TIC_BANK_SPLIT);
++            tic->cart.bank_piece[0] = tic->cart.bank_piece[1] = NULL;
++        }
++        if(!tic->cart.banks && !tic->cart.bank_piece[0])
++            return; // no cart
++    }
++    else if(toCart && !tic->cart.more_copy[bank])
++    {
++        // so is a bank 1-7, or an empty one becomes zeros to write to
++        if(!(tic->cart.more_copy[bank] = calloc(1, sizeof(tic_bank))))
++            return;
++        if(tic->cart.more_piece[bank][0])
++        {
++            memcpy(tic->cart.more_copy[bank], tic->cart.more_piece[bank][0], TIC_BANK_SPLIT);
++            memcpy((u8*)tic->cart.more_copy[bank] + TIC_BANK_SPLIT, tic->cart.more_piece[bank][1],
++                   sizeof(tic_bank) - TIC_BANK_SPLIT);
++        }
++    }
++#else
 +    // a bank the build does not keep: nothing to sync with
 +    if(bank >= TIC_CART_BANKS)
 +        return;
-+
-+#if defined(TIC_CART_BANK_EXTERNAL)
-+    // bank 0 in place is read-only: written to, it is copied first
-+    if(toCart && !tic->cart.banks && tic->cart.bank_piece[0])
-+    {
-+        if(!(tic->cart.banks = malloc(sizeof(tic_bank))))
-+            return;
-+        memcpy(tic->cart.banks, tic->cart.bank_piece[0], TIC_BANK_SPLIT);
-+        memcpy((u8*)tic->cart.banks + TIC_BANK_SPLIT, tic->cart.bank_piece[1], sizeof(tic_bank) - TIC_BANK_SPLIT);
-+        tic->cart.bank_piece[0] = tic->cart.bank_piece[1] = NULL;
-+    }
-+    if(!tic->cart.banks && !tic->cart.bank_piece[0])
-+        return; // no cart
 +#endif
 +
      for(s32 i = 0; i < Count; i++)
@@ -422,7 +465,16 @@ index 8c89ce9..98211aa 100644
          {
 -            tic_bank* bankPtr = &tic->cart.banks[bank];
 +#if defined(TIC_CART_BANK_EXTERNAL)
-+            u8* section = tic_cart_bank_at(&tic->cart, Sections[i].bank);
++            u8* section = tic_cart_bank_n_at(&tic->cart, bank, Sections[i].bank);
++            if(!section)
++            {
++                // a bank the cart has nothing in: zeros, as TIC-80's empty banks
++                if(sectionMask == tic_sync_palette)
++                    memset(vbank0(core)->palette.data, 0, Sections[i].size);
++                else
++                    memset(tic->ram->data + Sections[i].ram, 0, Sections[i].size);
++                continue;
++            }
 +#else
 +            u8* section = (u8*)&tic->cart.banks[bank] + Sections[i].bank;
 +#endif
@@ -447,7 +499,7 @@ index 8c89ce9..98211aa 100644
              }
          }
      }
-@@ -323,7 +349,15 @@ static void resetVbank(tic_mem* memory)
+@@ -323,7 +373,15 @@ static void resetVbank(tic_mem* memory)
  
      static const u8 DefaultMapping[] = {0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe};
      memcpy(memory->ram->vram.mapping, DefaultMapping, sizeof DefaultMapping);
@@ -463,7 +515,7 @@ index 8c89ce9..98211aa 100644
      memory->ram->vram.blit.segment = TIC_DEFAULT_BLIT_MODE;
  }
  
-@@ -409,7 +443,12 @@ static void cart2ram(tic_mem* memory)
+@@ -409,7 +467,12 @@ static void cart2ram(tic_mem* memory)
      };
  
      // don't sync empty screen
@@ -476,7 +528,7 @@ index 8c89ce9..98211aa 100644
  }
  
  static void tic_close_current_vm(tic_core* core)
-@@ -574,7 +613,9 @@ void tic_core_pause(tic_mem* memory)
+@@ -574,7 +637,9 @@ void tic_core_pause(tic_mem* memory)
      tic_core* core = (tic_core*)memory;
  
      memcpy(&core->pause.state, &core->state, sizeof(tic_core_state_data));
@@ -486,7 +538,7 @@ index 8c89ce9..98211aa 100644
      core->pause.input = memory->input.data;
  
      if(core->data)
-@@ -591,7 +632,9 @@ void tic_core_resume(tic_mem* memory)
+@@ -591,7 +656,9 @@ void tic_core_resume(tic_mem* memory)
      if(core->data)
      {
          memcpy(&core->state, &core->pause.state, sizeof(tic_core_state_data));
@@ -496,7 +548,7 @@ index 8c89ce9..98211aa 100644
          core->data->start = core->pause.time.start + core->data->counter(core->data->data) - core->pause.time.paused;
          memory->input.data = core->pause.input;
      }
-@@ -1011,6 +1054,19 @@ static inline void blitRowOffset(const tic_vram* v0, const tic_vram* v1, const t
+@@ -1011,6 +1078,19 @@ static inline void blitRowOffset(const tic_vram* v0, const tic_vram* v1, const t
  static inline void scanline(tic_mem* memory, s32 row, void* data);
  static inline void border(tic_mem* memory, s32 row, void* data);
  
@@ -516,7 +568,7 @@ index 8c89ce9..98211aa 100644
  void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
  {
      tic_core* core = (tic_core*)tic;
-@@ -1056,8 +1112,11 @@ void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
+@@ -1056,8 +1136,11 @@ void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
  
  #define UPDBDR() updbdr(tic, row, rowPtr, clb, &pal0, &pal1, &src0, &src1)
  
@@ -529,7 +581,7 @@ index 8c89ce9..98211aa 100644
  
      for(; row != TIC80_FULLHEIGHT - TIC80_MARGIN_BOTTOM; ++row)
      {
-@@ -1074,10 +1133,16 @@ void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
+@@ -1074,10 +1157,16 @@ void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
              blitRowOffset(v0, v1, &pal0, &pal1, rowPtr, row, pairs0, pairs1);
  
          rowPtr += TIC80_WIDTH + TIC80_MARGIN_RIGHT;
@@ -547,7 +599,7 @@ index 8c89ce9..98211aa 100644
  
  #undef UPDBDR
  }
-@@ -1130,6 +1195,9 @@ tic_mem* tic_core_create(s32 samplerate, tic80_pixel_color_format format)
+@@ -1130,6 +1219,9 @@ tic_mem* tic_core_create(s32 samplerate, tic80_pixel_color_format format)
  {
      tic_core* core = (tic_core*)malloc(sizeof(tic_core));
      memset(core, 0, sizeof(tic_core));
@@ -557,7 +609,7 @@ index 8c89ce9..98211aa 100644
  
      tic80* product = &core->memory.product;
  
-@@ -1144,14 +1212,24 @@ tic_mem* tic_core_create(s32 samplerate, tic80_pixel_color_format format)
+@@ -1144,14 +1236,24 @@ tic_mem* tic_core_create(s32 samplerate, tic80_pixel_color_format format)
      // not guaranteed by malloc.
      // Additionally, allocate TIC80_FULLHEIGHT + 1 lines to minimize glitches in linear scaling mode.
      product->screen = linearAlloc(TIC80_FULLWIDTH * (TIC80_FULLHEIGHT + 1) * sizeof(u32));
@@ -688,7 +740,7 @@ index 0f8a295..cb74a71 100644
          drawTtriDepth(tic, t, &texData, src);
      }
 diff --git a/third_party/tic80/src/tic.h b/third_party/tic80/src/tic.h
-index 7ba37a1..6867291 100644
+index 7ba37a1..b3a4e5a 100644
 --- a/third_party/tic80/src/tic.h
 +++ b/third_party/tic80/src/tic.h
 @@ -102,6 +102,20 @@
@@ -749,7 +801,7 @@ index 7ba37a1..6867291 100644
      u32 size;
  } tic_binary;
  
-@@ -507,13 +541,31 @@ typedef struct
+@@ -507,13 +541,36 @@ typedef struct
      tic_palettes palette;
  } tic_bank;
  
@@ -771,6 +823,11 @@ index 7ba37a1..6867291 100644
 +#if defined(TIC_CART_BANK_EXTERNAL)
 +    tic_bank* banks;            // a copy: a cart without the pieces, or written to
 +    const u8* bank_piece[2];    // or bank 0 in place: below TIC_BANK_SPLIT, and from it
++    // banks 1-7 (a PRO cart's) in place too, from chunks 29 and 28 split as
++    // bank 0's; a copy once written to. A bank with neither reads as zeros,
++    // as an empty bank does in TIC-80
++    const u8* more_piece[TIC_BANKS][2];
++    tic_bank* more_copy[TIC_BANKS];
 +#else
      union
      {

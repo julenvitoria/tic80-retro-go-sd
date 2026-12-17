@@ -63,8 +63,11 @@ typedef enum
 // TIC_CART_CODE_EXTERNAL (tic.h); other builds skip it as an unknown chunk.
 #define CHUNK_LUA_BYTECODE 31
 // Not TIC-80's either: bank 0 as it is in memory, in two pieces, for a build
-// with TIC_CART_BANK_EXTERNAL (tic.h).
+// with TIC_CART_BANK_EXTERNAL (tic.h); banks 1-7 so too, each in a chunk 29
+// (below the split) and a 28 (from it), the chunk's bank field the bank's.
 #define CHUNK_BANK_IMAGE 30
+#define CHUNK_BANK_MORE_LO 29
+#define CHUNK_BANK_MORE_HI 28
 
 typedef struct
 {
@@ -132,6 +135,8 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
 #endif
 #if defined(TIC_CART_BANK_EXTERNAL)
     free(cart->banks);
+    for(s32 i = 0; i < TIC_BANKS; i++)
+        free(cart->more_copy[i]);
 #endif
     memset(cart, 0, sizeof(tic_cartridge));
 #if defined(TIC_CART_CODE_EXTERNAL)
@@ -172,8 +177,17 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
             if(chunk->type == CHUNK_BANK_IMAGE && chunk->bank < 2 && chunkSize(chunk) <= end - ptr &&
                chunkSize(chunk) == (chunk->bank ? (s32)(sizeof(tic_bank) - TIC_BANK_SPLIT) : (s32)TIC_BANK_SPLIT))
                 cart->bank_piece[chunk->bank] = ptr;
+            // banks 1-7: the piece below the split in a chunk 29, the rest in a 28
+            else if((chunk->type == CHUNK_BANK_MORE_LO || chunk->type == CHUNK_BANK_MORE_HI) && chunk->bank > 0 &&
+                    chunkSize(chunk) <= end - ptr &&
+                    chunkSize(chunk) == (chunk->type == CHUNK_BANK_MORE_HI ? (s32)(sizeof(tic_bank) - TIC_BANK_SPLIT)
+                                                                            : (s32)TIC_BANK_SPLIT))
+                cart->more_piece[chunk->bank][chunk->type == CHUNK_BANK_MORE_HI] = ptr;
             ptr += chunkSize(chunk);
         }
+        for(s32 i = 1; i < TIC_BANKS; i++)
+            if(!cart->more_piece[i][0] || !cart->more_piece[i][1])
+                cart->more_piece[i][0] = cart->more_piece[i][1] = NULL;
         if(!cart->bank_piece[0] || !cart->bank_piece[1])
         {
             cart->bank_piece[0] = cart->bank_piece[1] = NULL;

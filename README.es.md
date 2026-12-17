@@ -11,8 +11,9 @@ comprobado fotograma a fotograma contra el original en el PC.
   Lua en el PC, con el propio compilador de Fennel, y la consola lo ejecuta
   como Lua. Los demás lenguajes (JavaScript, Wren, MoonScript, Python...)
   no van incluidos: no cabrían junto a Lua.
-- **Cartuchos de la versión gratuita**: banco 0 y hasta 64 KB de código. Los
-  bancos extra de los cartuchos PRO se ignoran.
+- **También cartuchos PRO**: sus ocho bancos se leen desde la flash, tal
+  como los escribe `tools/tic_prep.py`, y el código de más de 64 KB cabe una
+  vez compilado. Lo que sigue limitando es la memoria que use su Lua.
 - No trae juegos: los cartuchos son de sus autores. Las demos del propio
   TIC-80 están en [tests/carts](tests/carts).
 

@@ -11,8 +11,9 @@ against the original on the PC.
   Lua on the PC, with Fennel's own compiler, so the console runs it as Lua.
   Other languages (JavaScript, Wren, MoonScript, Python...) are not built
   in: they would not fit next to Lua.
-- **Free carts**: bank 0 and up to 64 KB of code. PRO carts' extra banks
-  are skipped.
+- **PRO carts too**: their eight banks are read from the flash, as
+  `tools/tic_prep.py` writes them, and code over 64 KB fits once compiled.
+  What still limits a cart is the memory its Lua takes.
 - No game is included: carts are their authors'. TIC-80's own demos are
   in [tests/carts](tests/carts).
 

@@ -241,22 +241,37 @@ void tic_api_sync(tic_mem* tic, u32 mask, s32 bank, bool toCart)
 
     assert(bank >= 0 && bank < TIC_BANKS);
 
+#if defined(TIC_CART_BANK_EXTERNAL)
+    if(bank == 0)
+    {
+        // bank 0 in place is read-only: written to, it is copied first
+        if(toCart && !tic->cart.banks && tic->cart.bank_piece[0])
+        {
+            if(!(tic->cart.banks = malloc(sizeof(tic_bank))))
+                return;
+            memcpy(tic->cart.banks, tic->cart.bank_piece[0], TIC_BANK_SPLIT);
+            memcpy((u8*)tic->cart.banks + TIC_BANK_SPLIT, tic->cart.bank_piece[1], sizeof(tic_bank) - TIC_BANK_SPLIT);
+            tic->cart.bank_piece[0] = tic->cart.bank_piece[1] = NULL;
+        }
+        if(!tic->cart.banks && !tic->cart.bank_piece[0])
+            return; // no cart
+    }
+    else if(toCart && !tic->cart.more_copy[bank])
+    {
+        // so is a bank 1-7, or an empty one becomes zeros to write to
+        if(!(tic->cart.more_copy[bank] = calloc(1, sizeof(tic_bank))))
+            return;
+        if(tic->cart.more_piece[bank][0])
+        {
+            memcpy(tic->cart.more_copy[bank], tic->cart.more_piece[bank][0], TIC_BANK_SPLIT);
+            memcpy((u8*)tic->cart.more_copy[bank] + TIC_BANK_SPLIT, tic->cart.more_piece[bank][1],
+                   sizeof(tic_bank) - TIC_BANK_SPLIT);
+        }
+    }
+#else
     // a bank the build does not keep: nothing to sync with
     if(bank >= TIC_CART_BANKS)
         return;
-
-#if defined(TIC_CART_BANK_EXTERNAL)
-    // bank 0 in place is read-only: written to, it is copied first
-    if(toCart && !tic->cart.banks && tic->cart.bank_piece[0])
-    {
-        if(!(tic->cart.banks = malloc(sizeof(tic_bank))))
-            return;
-        memcpy(tic->cart.banks, tic->cart.bank_piece[0], TIC_BANK_SPLIT);
-        memcpy((u8*)tic->cart.banks + TIC_BANK_SPLIT, tic->cart.bank_piece[1], sizeof(tic_bank) - TIC_BANK_SPLIT);
-        tic->cart.bank_piece[0] = tic->cart.bank_piece[1] = NULL;
-    }
-    if(!tic->cart.banks && !tic->cart.bank_piece[0])
-        return; // no cart
 #endif
 
     for(s32 i = 0; i < Count; i++)
@@ -265,7 +280,16 @@ void tic_api_sync(tic_mem* tic, u32 mask, s32 bank, bool toCart)
         if(mask & sectionMask)
         {
 #if defined(TIC_CART_BANK_EXTERNAL)
-            u8* section = tic_cart_bank_at(&tic->cart, Sections[i].bank);
+            u8* section = tic_cart_bank_n_at(&tic->cart, bank, Sections[i].bank);
+            if(!section)
+            {
+                // a bank the cart has nothing in: zeros, as TIC-80's empty banks
+                if(sectionMask == tic_sync_palette)
+                    memset(vbank0(core)->palette.data, 0, Sections[i].size);
+                else
+                    memset(tic->ram->data + Sections[i].ram, 0, Sections[i].size);
+                continue;
+            }
 #else
             u8* section = (u8*)&tic->cart.banks[bank] + Sections[i].bank;
 #endif

@@ -50,4 +50,18 @@ static inline u8* tic_cart_bank_at(const tic_cartridge* cart, s32 offset)
     return offset < (s32)TIC_BANK_SPLIT ? (u8*)cart->bank_piece[0] + offset
                                         : (u8*)cart->bank_piece[1] + offset - TIC_BANK_SPLIT;
 }
+
+// the bytes of bank b at offset, as tic_cart_bank_at(); for banks 1-7 NULL
+// when the cart has nothing in that bank (zeros)
+static inline u8* tic_cart_bank_n_at(const tic_cartridge* cart, s32 b, s32 offset)
+{
+    if(b == 0)
+        return tic_cart_bank_at(cart, offset);
+    if(cart->more_copy[b])
+        return (u8*)cart->more_copy[b] + offset;
+    if(!cart->more_piece[b][0])
+        return NULL;
+    return offset < (s32)TIC_BANK_SPLIT ? (u8*)cart->more_piece[b][0] + offset
+                                        : (u8*)cart->more_piece[b][1] + offset - TIC_BANK_SPLIT;
+}
 #endif

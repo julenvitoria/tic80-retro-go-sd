@@ -559,6 +559,11 @@ typedef struct
 #if defined(TIC_CART_BANK_EXTERNAL)
     tic_bank* banks;            // a copy: a cart without the pieces, or written to
     const u8* bank_piece[2];    // or bank 0 in place: below TIC_BANK_SPLIT, and from it
+    // banks 1-7 (a PRO cart's) in place too, from chunks 29 and 28 split as
+    // bank 0's; a copy once written to. A bank with neither reads as zeros,
+    // as an empty bank does in TIC-80
+    const u8* more_piece[TIC_BANKS][2];
+    tic_bank* more_copy[TIC_BANKS];
 #else
     union
     {
