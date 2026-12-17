@@ -6,7 +6,7 @@
    loads (tic_cart_load), so the mapped file is read once.
 
    Screen: the engine composes its 240x136 picture, with the border, as
-   ARGB8888 a row at a time (TIC_BLIT_ROWS: the whole picture would take
+   BGRA8888 a row at a time (TIC_BLIT_ROWS: the whole picture would take
    147 KB); each row is converted to RGB565 and scaled by 4/3 straight into
    the LCD's back buffer -- 320x181, centred, the bands above and below in
    the border's colour -- and the buffers swap. A frame the firmware's pacer
@@ -436,7 +436,10 @@ void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
 
     rows_init();
     tic_blit_row_hook = take_row;
-    tic = tic_core_create(SAMPLE_RATE, TIC80_PIXEL_COLOR_ARGB8888);
+    /* BGRA8888: bytes B, G, R, A, which a little-endian word reads as
+       0xAARRGGBB, what rgb565() takes (ARGB8888's bytes A, R, G, B read as
+       0xBBGGRRAA: every colour came out blue) */
+    tic = tic_core_create(SAMPLE_RATE, TIC80_PIXEL_COLOR_BGRA8888);
     if (!tic) fail("out of memory", "for the engine");
     tic_cart_load(&tic->cart, data, (s32)size);
     if (!tic_get_script(tic) || !tic_get_script(tic)->name) fail("no script language", ACTIVE_FILE->name);

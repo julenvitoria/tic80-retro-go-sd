@@ -150,7 +150,7 @@ static void write_ppm(const char *dir, long f, const u32 *screen)
     for (int y = 0; y < TIC80_HEIGHT; y++) {
         const u32 *row = screen + (y + TIC80_MARGIN_TOP) * TIC80_FULLWIDTH + TIC80_MARGIN_LEFT;
         for (int x = 0; x < TIC80_WIDTH; x++) {
-            u32 c = row[x];                  /* ARGB8888 */
+            u32 c = row[x];                  /* BGRA8888's bytes: 0xAARRGGBB */
             u8 rgb[3] = { (u8)(c >> 16), (u8)(c >> 8), (u8)c };
             fwrite(rgb, 1, 3, o);
         }
@@ -216,7 +216,7 @@ int main(int argc, char **argv)
     tic_blit_row_hook = take_row;
 #endif
     size_t before = heap_now;
-    tic80 *tic = tic80_create(TIC80_SAMPLERATE, TIC80_PIXEL_COLOR_ARGB8888);
+    tic80 *tic = tic80_create(TIC80_SAMPLERATE, TIC80_PIXEL_COLOR_BGRA8888);
     tic->callback.trace = on_trace;
     tic->callback.error = on_error;
     tic->callback.exit = on_exit_cb;
