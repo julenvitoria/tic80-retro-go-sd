@@ -1,0 +1,85 @@
+# TIC-80 for the Game & Watch (retro-go SD)
+
+*[Leer en español](README.es.md)*
+
+The [TIC-80](https://tic80.com) fantasy console as an external core for the
+**retro-go SD** firmware. It is TIC-80's own engine (drawing, sound chip,
+Lua API), trimmed to fit the console's memory and checked frame by frame
+against the original on the PC.
+
+- **Lua carts.** Other languages (JavaScript, Python, Fennel...) are not
+  built in: they would not fit next to Lua.
+- **Free carts**: bank 0 and up to 64 KB of code. PRO carts' extra banks
+  are skipped.
+- No game is included: carts are their authors'. TIC-80's own demos are
+  in [tests/carts](tests/carts).
+
+**State:** it runs under gwemu (the console emulator): TIC-80's demos start,
+draw and play. It has not been tried on a real console yet.
+
+## On the SD card
+
+You need retro-go SD firmware v2.0.0-rc1 or later.
+
+```
+/cores/tic80.bin              <- the core
+/roms/tic80/tetris.tic        <- each cart, as a .tic
+```
+
+In the launcher it is the **TIC-80** tab.
+
+## Preparing carts
+
+Carts come as `.tic`, `.png` or text projects (`.lua`). The core reads a
+plain `.tic`; [`tools/tic_prep.py`](tools/tic_prep.py) (Python 3) makes one
+from any of them:
+
+```
+python3 tools/tic_prep.py mygame.png tetris.lua --out-dir sd/roms/tic80
+python3 tools/tic_prep.py mygame.tic --info     # what it holds, and what the core cannot run
+```
+
+## Controls
+
+| Game & Watch | TIC-80 |
+|---|---|
+| D-pad | D-pad |
+| A, B | A (Z), B (X) |
+| GAME, TIME (and START, SELECT on the Zelda console) | X (A), Y (S) |
+| PAUSE/SET | retro-go's menu |
+
+## What a cart can count on
+
+- **Picture:** 240x136 scaled to 320x181, the border's colour above and
+  below.
+- **Sound:** the four channels at 44100 Hz, mono.
+- **Saves:** the cart's persistent memory (`pmem`) is kept in
+  `/data/tic80/<cart>.pmem`. retro-go's save states are not supported yet.
+- **Memory:** about 600 KB for the engine and the cart's Lua data. Most
+  carts fit; one that keeps more data stops with "not enough memory"
+  (TIC-80's big `quest` demo does).
+- Not available: keyboard and mouse, the studio, `fft()`/`vqt()` (they read
+  silence).
+
+## Building
+
+```
+make            # build/ticrun: the engine on the PC, without a window
+make test       # the engine against upstream's, frame by frame, and printf
+make -C port    # port/tic80.bin, with Arm's toolchain (GCC_PATH=...)
+```
+
+- [`third_party/`](third_party): TIC-80's engine, Lua 5.3 and blip-buf as
+  upstream has them ([`tools/vendor_tic80.py`](tools/vendor_tic80.py)),
+  plus [`patches/tic80-console.patch`](patches/tic80-console.patch): each
+  memory saving behind a define that is off by default.
+- [`src/`](src): what both builds share -- `snprintf` (the console's C
+  library writes neither `%lld` nor floats), Lua's random numbers, stubs.
+- [`port/`](port): the console side -- screen, sound, buttons, the heap.
+- [`host/ticrun.c`](host/ticrun.c): the PC runner (frame hashes, PPM
+  pictures, WAV, a heap cap like the console's).
+
+## Licence
+
+GPL v2, like retro-go ([COPYING](COPYING)). TIC-80 and Lua are MIT,
+blip-buf LGPL 2.1, TLSF BSD: their licences are in `third_party/`.

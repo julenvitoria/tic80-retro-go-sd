@@ -1,0 +1,83 @@
+# TIC-80 as a Retro-Go SD external core.
+#
+#   make -C port            build + pack -> port/tic80.bin (copy to /cores/ on the card)
+#   make -C port clean
+#
+# The engine (../third_party/tic80, only Lua) is built with what the console
+# keeps of a cart (the same CART_DEFS as the PC's Makefile); tic_main.c is the
+# firmware side and tic_heap.c the allocator. Rules: sdk/Makefile, the SDK
+# vendored from sylverb/game-and-watch-retro-go-sd external_cores
+# (sdk/SDK_VERSION), the same snapshot gmrunner-retro-go-sd ships.
+
+CORE_NAME  := tic80
+CORE_ENTRY := app_main
+
+T := ../third_party/tic80
+L := ../third_party/lua
+B := ../third_party/blip-buf
+
+CORE_C_SOURCES := \
+tic_main.c \
+tic_heap.c \
+tic_libc.c \
+../src/stubs.c \
+../src/glue.c \
+../src/tic_printf.c \
+$(T)/src/tic.c $(T)/src/cart.c $(T)/src/script.c $(T)/src/tools.c \
+$(T)/src/tilesheet.c $(T)/src/fontmap.c $(T)/src/fftdata.c $(T)/src/vqtdata.c \
+$(T)/src/core/core.c $(T)/src/core/draw.c $(T)/src/core/io.c $(T)/src/core/sound.c \
+$(T)/src/api/lua.c $(T)/src/api/luaapi.c $(T)/src/api/parse_note.c \
+$(filter-out $(addprefix $(L)/,lua.c luac.c liolib.c loslib.c lutf8lib.c linit.c),$(wildcard $(L)/*.c)) \
+$(B)/blip_buf.c
+
+# glue.h (Lua's random numbers, snprintf) goes before every file but the
+# SDK's bridge, which defines the firmware's own sprintf & co.
+GLUE = -include ../src/glue.h
+CORE_C_INCLUDES = -I$(T)/include -I$(T)/src -I$(L) -I$(B) $(GLUE)
+
+# COVERFLOW and the cheat fields must match the release firmware's layout of
+# retro_emulator_file_t (ACTIVE_FILE). The heap is ours (tic_heap.c).
+CORE_C_DEFS := \
+-DCOVERFLOW=1 \
+-DCHEAT_CODES=1 \
+-DMAX_CHEAT_CODES=13 \
+-DGW_CORE_BRIDGE_DISABLE_SDK_MALLOC \
+-DTIC_RUNTIME_STATIC -DTIC_BUILD_WITH_LUA -DLUA_COMPAT_5_2 -DTIC80_FFT_UNSUPPORTED -DBUILD_DEPRECATED \
+-DTIC_CART_BANKS=1 -DTIC_CART_CODE_SIZE=65540 -DTIC_CART_BINARY_SIZE=4 -DTIC_CORE_NO_PAUSE_RAM -DTIC_LAZY_ZBUFFER -DTIC_ZBUFFER_FLOAT -DTIC_BLIT_ROWS \
+-DNDEBUG \
+-std=gnu11 \
+$(EXTRA_DEFS)
+
+OPT := -O2
+
+CORE_LDLIBS := -lm
+
+GNW_CORE_SDK := sdk
+BUILD_DIR := build
+
+include $(GNW_CORE_SDK)/Makefile
+
+$(BUILD_DIR)/gw_core_bridge.o $(BUILD_DIR)/gw_core_i18n.o: GLUE =
+
+PACKED_BIN := tic80.bin
+PAD_LOGO := assets/pad.png
+HEADER_LOGO := assets/header.png
+CORE_VERSION ?= $(shell git describe --tags --dirty 2>/dev/null || cat VERSION 2>/dev/null || echo NOTAG)
+
+.PHONY: pack
+pack: $(TARGET_BIN) $(PAD_LOGO) $(HEADER_LOGO)
+	$(V)$(ECHO) [ PACK CORE ] $(PACKED_BIN)
+	$(V)python3 $(GNW_CORE_SDK)/tools/pack_core.py \
+		--elf $(TARGET_ELF) --bin $(TARGET_BIN) \
+		--system-name "TIC-80" --dirname tic80 \
+		--extensions "tic" \
+		--core-name "TIC-80" \
+		--version "$(CORE_VERSION)" \
+		--pad-logo $(PAD_LOGO) \
+		--header-logo $(HEADER_LOGO) \
+		--out $(PACKED_BIN)
+
+all: pack
+
+clean::
+	$(V)rm -f $(PACKED_BIN)

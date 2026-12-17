@@ -1,0 +1,251 @@
+/* ticrun: the console core's engine on the PC, without a window.
+
+     build/ticrun CART.tic [--frames N] [--shot F[,F...]] [--out DIR]
+                           [--wav FILE] [--press F:BUTTONS[,F:BUTTONS...]]
+                           [--heap-cap BYTES]
+
+   Runs a cart for N frames (default 300) at a fixed clock -- time() moves
+   1000/60 ms a frame, so every run of the same cart and presses gives the
+   same frames -- and prints one line a frame: its number and an FNV-1a hash
+   of the 240x136 picture. That line is what two builds are compared by.
+   --shot writes those frames as DIR/frame_NNNNN.ppm, --wav the sound
+   (44100 Hz stereo, s16). --press holds gamepad buttons from frame F on:
+   "60:a,90:,120:right+b" -- letters up down left right a b x y, empty to
+   let go.
+
+   At the end it prints the memory: the engine's structures and the most
+   the heap held at once (malloc is wrapped: -Wl,--wrap), which is what
+   has to fit in the console's RAM. --heap-cap makes allocations past it
+   fail, as on the console when its heap is full. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+#include <malloc.h>
+
+#include "tic80.h"
+#include "api.h"
+#include "core/core.h"
+
+/* ------------------------------------------------------------ heap count */
+
+static size_t heap_now, heap_peak, heap_allocs, heap_cap, heap_refused;
+
+/* --heap-cap: allocations that would take the heap past it fail, as the
+   console's heap does when it is full (Lua then collects its garbage and
+   tries again; an engine allocation that fails is reported) */
+static int over_cap(size_t n)
+{
+    if (heap_cap && heap_now + n > heap_cap) { heap_refused++; return 1; }
+    return 0;
+}
+
+void *__real_malloc(size_t n);
+void *__real_calloc(size_t n, size_t m);
+void *__real_realloc(void *p, size_t n);
+void __real_free(void *p);
+
+static void count_add(void *p)
+{
+    if (!p) return;
+    heap_now += malloc_usable_size(p);
+    if (heap_now > heap_peak) heap_peak = heap_now;
+    heap_allocs++;
+}
+static void count_sub(void *p) { if (p) heap_now -= malloc_usable_size(p); }
+
+void *__wrap_malloc(size_t n) { if (over_cap(n)) return NULL; void *p = __real_malloc(n); count_add(p); return p; }
+void *__wrap_calloc(size_t n, size_t m) { if (over_cap(n * m)) return NULL; void *p = __real_calloc(n, m); count_add(p); return p; }
+void __wrap_free(void *p) { count_sub(p); __real_free(p); }
+void *__wrap_realloc(void *p, size_t n)
+{
+    size_t old = p ? malloc_usable_size(p) : 0;
+    if (n > old && over_cap(n - old)) return NULL;
+    count_sub(p);
+    void *q = __real_realloc(p, n);
+    if (q) count_add(q);
+    else if (p && n) count_add(p);          /* failed: the old block stays */
+    return q;
+}
+
+/* ---------------------------------------------------------------- picture */
+
+/* The picture: the engine's own buffer, or -- built as the console is, with
+   TIC_BLIT_ROWS -- the rows it hands over one at a time, put together here */
+#if defined(TIC_BLIT_ROWS)
+static u32 rows[TIC80_FULLWIDTH * TIC80_FULLHEIGHT];
+static void take_row(s32 row, const u32 *pixels)
+{
+    if (row >= 0 && row < TIC80_FULLHEIGHT) memcpy(rows + row * TIC80_FULLWIDTH, pixels, TIC80_FULLWIDTH * 4);
+}
+#define PICTURE(tic) ((const u32 *)rows)
+#else
+#define PICTURE(tic) ((const u32 *)(tic)->screen)
+#endif
+
+/* ------------------------------------------------------------------ clock */
+
+static uint64_t frame_no;
+static u64 counter(void *d) { (void)d; return frame_no * 1000 / 60; }
+static u64 freq(void *d) { (void)d; return 1000; }
+
+/* ------------------------------------------------------------------ input */
+
+typedef struct { long frame; u8 buttons; } Press;
+
+static u8 parse_buttons(const char *s, const char *end)
+{
+    static const char *names[8] = { "up", "down", "left", "right", "a", "b", "x", "y" };
+    u8 b = 0;
+    while (s < end) {
+        const char *e = s;
+        while (e < end && *e != '+') e++;
+        for (int k = 0; k < 8; k++)
+            if ((size_t)(e - s) == strlen(names[k]) && !strncmp(s, names[k], (size_t)(e - s))) b |= (u8)(1u << k);
+        s = e < end ? e + 1 : e;
+    }
+    return b;
+}
+
+static int parse_presses(const char *arg, Press *out, int max)
+{
+    int n = 0;
+    while (*arg && n < max) {
+        const char *e = strchr(arg, ',');
+        if (!e) e = arg + strlen(arg);
+        const char *colon = memchr(arg, ':', (size_t)(e - arg));
+        if (colon) {
+            out[n].frame = strtol(arg, NULL, 10);
+            out[n].buttons = parse_buttons(colon + 1, e);
+            n++;
+        }
+        arg = *e ? e + 1 : e;
+    }
+    return n;
+}
+
+/* ----------------------------------------------------------------- output */
+
+static uint32_t picture_hash(const u32 *screen)
+{
+    uint32_t h = 2166136261u;
+    for (int y = 0; y < TIC80_HEIGHT; y++) {
+        const u32 *row = screen + (y + TIC80_MARGIN_TOP) * TIC80_FULLWIDTH + TIC80_MARGIN_LEFT;
+        for (int x = 0; x < TIC80_WIDTH; x++) {
+            h = (h ^ (row[x] & 0xFFFFFF)) * 16777619u;
+        }
+    }
+    return h;
+}
+
+static void write_ppm(const char *dir, long f, const u32 *screen)
+{
+    char path[512];
+    snprintf(path, sizeof path, "%s/frame_%05ld.ppm", dir, f);
+    FILE *o = fopen(path, "wb");
+    if (!o) { perror(path); return; }
+    fprintf(o, "P6\n%d %d\n255\n", TIC80_WIDTH, TIC80_HEIGHT);
+    for (int y = 0; y < TIC80_HEIGHT; y++) {
+        const u32 *row = screen + (y + TIC80_MARGIN_TOP) * TIC80_FULLWIDTH + TIC80_MARGIN_LEFT;
+        for (int x = 0; x < TIC80_WIDTH; x++) {
+            u32 c = row[x];                  /* ARGB8888 */
+            u8 rgb[3] = { (u8)(c >> 16), (u8)(c >> 8), (u8)c };
+            fwrite(rgb, 1, 3, o);
+        }
+    }
+    fclose(o);
+}
+
+static void wav_header(FILE *o, uint32_t samples)
+{
+    uint32_t data = samples * 2 * 2, rate = TIC80_SAMPLERATE, brate = rate * 4;
+    uint16_t ch = 2, bits = 16, fmt = 1, align = 4;
+    uint32_t riff = 36 + data, fmtlen = 16;
+    fwrite("RIFF", 1, 4, o); fwrite(&riff, 4, 1, o); fwrite("WAVEfmt ", 1, 8, o);
+    fwrite(&fmtlen, 4, 1, o); fwrite(&fmt, 2, 1, o); fwrite(&ch, 2, 1, o);
+    fwrite(&rate, 4, 1, o); fwrite(&brate, 4, 1, o); fwrite(&align, 2, 1, o); fwrite(&bits, 2, 1, o);
+    fwrite("data", 1, 4, o); fwrite(&data, 4, 1, o);
+}
+
+/* ------------------------------------------------------------------- main */
+
+static void on_trace(const char *text, u8 color) { (void)color; fprintf(stderr, "trace: %s\n", text); }
+static void on_error(const char *info) { fprintf(stderr, "error: %s\n", info); }
+static int exited;
+static void on_exit_cb(void) { exited = 1; }
+
+int main(int argc, char **argv)
+{
+    const char *cart = NULL, *outdir = ".", *wav = NULL;
+    long frames = 300;
+    long shots[64];
+    int nshots = 0;
+    Press presses[64];
+    int npress = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = strtol(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--out") && i + 1 < argc) outdir = argv[++i];
+        else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav = argv[++i];
+        else if (!strcmp(argv[i], "--heap-cap") && i + 1 < argc) heap_cap = (size_t)strtoul(argv[++i], NULL, 0);
+        else if (!strcmp(argv[i], "--press") && i + 1 < argc) npress = parse_presses(argv[++i], presses, 64);
+        else if (!strcmp(argv[i], "--shot") && i + 1 < argc) {
+            for (char *s = argv[++i]; *s && nshots < 64;) {
+                shots[nshots++] = strtol(s, &s, 10);
+                if (*s == ',') s++;
+            }
+        } else if (argv[i][0] != '-') cart = argv[i];
+        else { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
+    }
+    if (!cart) {
+        fprintf(stderr, "usage: ticrun CART.tic [--frames N] [--shot F,..] [--out DIR] [--wav FILE] [--press F:BUTTONS,..]\n");
+        return 2;
+    }
+    FILE *f = fopen(cart, "rb");
+    if (!f) { perror(cart); return 1; }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    void *data = malloc((size_t)size);
+    if (fread(data, 1, (size_t)size, f) != (size_t)size) { perror(cart); return 1; }
+    fclose(f);
+
+#if defined(TIC_BLIT_ROWS)
+    tic_blit_row_hook = take_row;
+#endif
+    size_t before = heap_now;
+    tic80 *tic = tic80_create(TIC80_SAMPLERATE, TIC80_PIXEL_COLOR_ARGB8888);
+    tic->callback.trace = on_trace;
+    tic->callback.error = on_error;
+    tic->callback.exit = on_exit_cb;
+    size_t created = heap_now - before;
+    tic80_load(tic, data, (s32)size);
+    free(data);
+
+    FILE *w = wav ? fopen(wav, "wb") : NULL;
+    uint32_t wav_samples = 0;
+    if (w) wav_header(w, 0);
+
+    tic80_input input;
+    memset(&input, 0, sizeof input);
+    int pi = 0;
+    for (frame_no = 0; (long)frame_no < frames && !exited; frame_no++) {
+        while (pi < npress && presses[pi].frame <= (long)frame_no) input.gamepads.first.data = presses[pi++].buttons;
+        tic80_tick(tic, input, counter, freq);
+        tic80_sound(tic);
+        printf("%ld %08x\n", (long)frame_no, picture_hash(PICTURE(tic)));
+        for (int s = 0; s < nshots; s++)
+            if (shots[s] == (long)frame_no) write_ppm(outdir, (long)frame_no, PICTURE(tic));
+        if (w) {
+            fwrite(tic->samples.buffer, sizeof(s16), (size_t)tic->samples.count, w);
+            wav_samples += (uint32_t)tic->samples.count / 2;
+        }
+    }
+    if (w) { fseek(w, 0, SEEK_SET); wav_header(w, wav_samples); fclose(w); }
+
+    fprintf(stderr, "memory: tic_core %zu B, tic_mem %zu B (cart %zu, ram %zu); "
+            "created %zu B; heap peak %zu B in %zu allocations; %zu refused\n",
+            sizeof(tic_core), sizeof(tic_mem), sizeof(tic_cartridge), sizeof(tic_ram),
+            created, heap_peak, heap_allocs, heap_refused);
+    tic80_delete(tic);
+    return 0;
+}
