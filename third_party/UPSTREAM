@@ -1,0 +1,4 @@
+# written by tools/vendor_tic80.py
+tic80    https://github.com/nesbox/TIC-80 3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21
+lua      https://github.com/lua/lua 75ea9ccbea7c4886f30da147fb67b693b2624c26
+blip-buf https://github.com/nesbox/blip-buf 330226d9b55ecbeea644e17b5e0f096a165ca07e
