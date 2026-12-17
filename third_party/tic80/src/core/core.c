@@ -1160,6 +1160,9 @@ tic_mem* tic_core_create(s32 samplerate, tic80_pixel_color_format format)
 {
     tic_core* core = (tic_core*)malloc(sizeof(tic_core));
     memset(core, 0, sizeof(tic_core));
+#if defined(TIC_CART_CODE_EXTERNAL)
+    core->memory.cart.code.data = ""; // no cart yet: no code
+#endif
 
     tic80* product = &core->memory.product;
 
@@ -1185,8 +1188,13 @@ tic_mem* tic_core_create(s32 samplerate, tic80_pixel_color_format format)
     product->samples.count = samplerate * TIC80_SAMPLE_CHANNELS / TIC80_FRAMERATE;
     product->samples.buffer = malloc(product->samples.count * TIC80_SAMPLESIZE);
 
-    core->blip.left = blip_new(samplerate / 10);
-    core->blip.right = blip_new(samplerate / 10);
+    // Room for the samples of one tick and more: a tenth of a second, or the
+    // fraction the port asks (TIC_BLIP_DIVISOR) -- 4410 a side were 35 KB
+#if !defined(TIC_BLIP_DIVISOR)
+#define TIC_BLIP_DIVISOR 10
+#endif
+    core->blip.left = blip_new(samplerate / TIC_BLIP_DIVISOR);
+    core->blip.right = blip_new(samplerate / TIC_BLIP_DIVISOR);
 
     blip_set_rates(core->blip.left, CLOCKRATE, samplerate);
     blip_set_rates(core->blip.right, CLOCKRATE, samplerate);

@@ -458,10 +458,22 @@ typedef struct
     u8 data[TIC_SPRITESIZE * TIC_SPRITESIZE * TIC_PALETTE_BPP / BITS_IN_BYTE];
 } tic_tile;
 
+#if defined(TIC_CART_CODE_EXTERNAL)
+// The code where the loaded cart has it, not copied: a port whose carts stay
+// mapped in memory while they run (the console's flash) saves the code's
+// size in RAM. tic_cart_load points at the cart's code chunk when it is a
+// single one that ends with its string's end, and copies it otherwise.
+typedef struct
+{
+    const char* data;
+    char* owned; // a copy tic_cart_load made, freed by the next load
+} tic_code;
+#else
 typedef struct
 {
     char data[TIC_CART_CODE_SIZE];
 } tic_code;
+#endif
 
 typedef struct
 {

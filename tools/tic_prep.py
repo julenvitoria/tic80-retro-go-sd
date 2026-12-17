@@ -14,9 +14,10 @@ CART is any of the forms TIC-80 itself opens:
 
 What comes out is a .tic the core loads without zlib, PNG or GIF -- those
 are not built into it: the code is stored uncompressed (a CHUNK_CODE_ZIP is
-inflated here), the deprecated GIF cover is dropped (it is only the
-picture the studio shows), and everything else is copied as it was. The
-name is the input's, with .tic.
+inflated here) as one chunk ending in a zero byte, which the core reads in
+place, from the flash, instead of copying it into RAM; the deprecated GIF
+cover is dropped (it is only the picture the studio shows), and everything
+else is copied as it was. The name is the input's, with .tic.
 
 --info prints what the cart holds instead: its language, the banks it
 uses and its size, and why the console may not run it (a language the core
@@ -241,10 +242,13 @@ def save(chunks, code, path):
     out = bytearray()
     for ctype, bank, payload in chunks:
         out += write_chunk(ctype, bank, payload)
-    if len(code) > BANK_SIZE:
+    if len(code) >= BANK_SIZE:
         raise CartError(f"{len(code)} bytes of code: more than the 64 KB the core reads")
     if code:
-        out += write_chunk(CHUNK["CODE"], 0, code)
+        # ended by its string's end, inside the chunk: the core then reads the
+        # code where the flash has it instead of copying it into RAM (TIC-80
+        # itself reads the same chunk, its last byte a zero, as before)
+        out += write_chunk(CHUNK["CODE"], 0, code + b"\0")
     with open(path, "wb") as f:
         f.write(out)
     return len(out)

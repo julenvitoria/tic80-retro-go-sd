@@ -42,6 +42,11 @@ build is checked against frame by frame. patches/tic80-console.patch:
   doubles) allocated when a cart first draws with depth, and in floats.
 - TIC_BLIT_ROWS: the picture composed a row at a time, each row handed to
   tic_blit_row_hook, instead of a 256x144 ARGB buffer (147 KB).
+- TIC_CART_CODE_EXTERNAL: the code read where the loaded cart has it (the
+  console's flash) when it is one chunk ending in a zero, as
+  tools/tic_prep.py writes it; copied otherwise (64 KB of RAM).
+- TIC_BLIP_DIVISOR: the sound buffers' size, a fraction of a second (35 KB
+  at upstream's tenth).
 
 To change one: edit third_party/, then write the patch again from the
 pristine copy (git diff <the vendoring commit> -- third_party).

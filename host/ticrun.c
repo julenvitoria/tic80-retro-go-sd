@@ -219,7 +219,8 @@ int main(int argc, char **argv)
     tic->callback.exit = on_exit_cb;
     size_t created = heap_now - before;
     tic80_load(tic, data, (s32)size);
-    free(data);
+    /* not freed: built as the console is (TIC_CART_CODE_EXTERNAL), the engine
+       reads the cart's code where it was loaded, as from the console's flash */
 
     FILE *w = wav ? fopen(wav, "wb") : NULL;
     uint32_t wav_samples = 0;

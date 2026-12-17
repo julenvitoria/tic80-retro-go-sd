@@ -56,9 +56,9 @@ python3 tools/tic_prep.py mijuego.tic --info     # qué tiene, y qué no puede e
 - **Sonido:** los cuatro canales a 44100 Hz, en mono.
 - **Partidas:** la memoria persistente del cartucho (`pmem`) se guarda en
   `/data/tic80/<cartucho>.pmem`. Los save states de retro-go aún no están.
-- **Memoria:** unos 600 KB para el motor y los datos de Lua del cartucho. La
-  mayoría caben; uno que guarde más datos se para con "not enough memory"
-  (le pasa a la demo grande `quest` de TIC-80).
+- **Memoria:** unos 630 KB para el motor (240 KB de ellos) y los datos de Lua
+  del cartucho. La mayoría caben; uno que guarde más datos se para con "not
+  enough memory" (le pasa a la demo grande `quest` de TIC-80).
 - No hay: teclado ni ratón, el editor, `fft()`/`vqt()` (leen silencio).
 
 ## Compilar

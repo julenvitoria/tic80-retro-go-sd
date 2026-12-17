@@ -46,8 +46,8 @@
 #define LCD_H           GW_LCD_HEIGHT
 #define RAM_RESERVE     (8 * 1024)
 #define AHB_LEAVE       (24 * 1024)
-#define DTCM_HEAP_MAX   (96 * 1024)
-#define AHB_HEAP_MAX    (44 * 1024)
+#define DTCM_HEAP_MAX   (128 * 1024)
+#define AHB_HEAP_MAX    (96 * 1024)
 
 /* the picture on the panel: 240x136 scaled by 4/3 */
 #define OUT_W           320
@@ -157,11 +157,11 @@ static void take_row(s32 row, const u32 *pixels)
     for (int k = 1; k < out_count[sy]; k++) memcpy(first + k * LCD_W, first, LCD_W * 2);
 }
 
-/* the frame's picture into the back buffer, once a pending swap is done
-   (until the vblank the buffer is still on the glass) */
+/* the frame's picture into the back buffer -- once a pending swap is done
+   (until the vblank the buffer is still on the glass): the main loop waits
+   for it before the frame, so the wait is not counted as the frame's work */
 static void compose(void)
 {
-    wait_swap();
     row_fb = lcd_get_active_buffer();
     tic_core_blit(tic);
     drawn = row_fb;
@@ -424,8 +424,8 @@ void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
         if (!tic_heap_add(p, ahb_n)) ahb_n = 0;
     }
     tic_heap_size = (uint32_t)(heap_n + dtc_n + ahb_n);
-    printf("tic80: heap %u KB + DTCM %u KB + AHB %u KB\n", (unsigned)(heap_n >> 10),
-           (unsigned)(dtc_n >> 10), (unsigned)(ahb_n >> 10));
+    printf("tic80: heap %u KB + DTCM %u KB (of %u free) + AHB %u KB (of %u free)\n", (unsigned)(heap_n >> 10),
+           (unsigned)(dtc_n >> 10), (unsigned)(dn >> 10), (unsigned)(ahb_n >> 10), (unsigned)(an >> 10));
     tic_stage = ST_HEAP;
 
     if (!ACTIVE_FILE || !ACTIVE_FILE->path[0]) fail("no game selected", NULL);
@@ -465,6 +465,7 @@ void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
         odroid_input_read_gamepad(&joy);
         common_emu_input_loop(&joy, options, &repaint);
 
+        if (draw) wait_swap();
         uint32_t c0 = common_emu_get_dwt_cycles();
         tick(draw, gamepad(&joy));
         uint32_t c1 = common_emu_get_dwt_cycles();

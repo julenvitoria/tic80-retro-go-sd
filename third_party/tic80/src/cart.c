@@ -120,7 +120,13 @@ tic_cartridge* loadPngCart(png_buffer buffer)
 
 void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
 {
+#if defined(TIC_CART_CODE_EXTERNAL)
+    free(cart->code.owned); // the last load's copy (the cart starts zeroed: calloc)
+#endif
     memset(cart, 0, sizeof(tic_cartridge));
+#if defined(TIC_CART_CODE_EXTERNAL)
+    cart->code.data = ""; // until a code chunk says otherwise
+#endif
 
     if(size < (s32)sizeof(Chunk))
         return;
@@ -239,7 +245,7 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
                 case CHUNK_CODE:
                     code[chunk->bank] = (struct CodeChunk){MIN(chunkSize(chunk), (s32)(end - ptr)), (char*)ptr};
                     break;
-#if defined(BUILD_DEPRECATED)
+#if defined(BUILD_DEPRECATED) && !defined(TIC_CART_CODE_EXTERNAL)
                 case CHUNK_CODE_ZIP:
                     tic_tool_unzip(cart->code.data, sizeof(cart->code.data) - 1, ptr, MIN((s32)retro_le_to_cpu16(chunk->size), (s32)(end - ptr)));
                     break;
@@ -299,6 +305,39 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
             cart->binary.size = total_size;
         }
 
+#if defined(TIC_CART_CODE_EXTERNAL)
+        {
+            s32 chunks = 0, total = 0;
+            const struct CodeChunk* only = NULL;
+            RFOR(const struct CodeChunk*, chunk, code)
+            if(chunk->data)
+            {
+                chunks++;
+                total += chunk->size;
+                only = chunk;
+            }
+
+            if(chunks == 1 && only->size > 0 && only->data[only->size - 1] == '\0')
+                cart->code.data = only->data; // read in place (tools/tic_prep.py ends it so)
+            else if(chunks && (cart->code.owned = malloc(MIN(total, TIC_CART_CODE_SIZE - 1) + 1)))
+            {
+                char* dst = cart->code.owned;
+                s32 left = TIC_CART_CODE_SIZE - 1;
+                RFOR(const struct CodeChunk*, chunk, code)
+                if(chunk->data && left > 0)
+                {
+                    s32 n = MIN(chunk->size, left);
+                    memcpy(dst, chunk->data, n);
+                    dst += n;
+                    left -= n;
+                }
+                *dst = '\0';
+                cart->code.data = cart->code.owned;
+            }
+            else
+                cart->code.data = "";
+        }
+#else
         if(!*cart->code.data)
         {
             char* dst = cart->code.data;
@@ -312,6 +351,7 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
                 left -= n;
             }
         }
+#endif
     }
     // if we have allocated the buffer from a PNG chunk
     if(chunk_cart)
@@ -407,8 +447,12 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
     // The code is a string, but a cart can fill the buffer it lives in, and
     // strlen would then read on into the bank behind it: memchr stops at the
     // buffer's own end, and the chunk lengths come from what it found.
+#if defined(TIC_CART_CODE_EXTERNAL)
+    const s32 codeSize = cart->code.data ? (s32)strlen(cart->code.data) : 0;
+#else
     const char* terminator = memchr(cart->code.data, 0, sizeof(cart->code.data));
     const s32 codeSize = terminator ? (s32)(terminator - cart->code.data) : (s32)sizeof(cart->code.data);
+#endif
 
     ptr = cart->code.data;
     s32 codeLeft = codeSize;

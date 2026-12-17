@@ -55,9 +55,9 @@ python3 tools/tic_prep.py mygame.tic --info     # what it holds, and what the co
 - **Sound:** the four channels at 44100 Hz, mono.
 - **Saves:** the cart's persistent memory (`pmem`) is kept in
   `/data/tic80/<cart>.pmem`. retro-go's save states are not supported yet.
-- **Memory:** about 600 KB for the engine and the cart's Lua data. Most
-  carts fit; one that keeps more data stops with "not enough memory"
-  (TIC-80's big `quest` demo does).
+- **Memory:** about 630 KB for the engine (240 KB of it) and the cart's Lua
+  data. Most carts fit; one that keeps more data stops with "not enough
+  memory" (TIC-80's big `quest` demo does).
 - Not available: keyboard and mouse, the studio, `fft()`/`vqt()` (they read
   silence).
 

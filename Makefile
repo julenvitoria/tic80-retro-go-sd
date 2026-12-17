@@ -31,9 +31,12 @@ ENGINE_DEFS := -DTIC_RUNTIME_STATIC -DTIC_BUILD_WITH_LUA -DLUA_COMPAT_5_2 -DTIC8
 # 64 KB of code and its end, no WASM binary; and no copy of the RAM for the
 # studio's pause, nor the Z buffer of ttri() until a cart draws with depth,
 # and then in floats (130 KB, the same frames); the picture is composed a row at a time (TIC_BLIT_ROWS), the
-# console scaling each row onto the LCD. Lua keeps its 64-bit numbers: with LUA_32BITS TIC-80's own
+# console scaling each row onto the LCD; the code is read where the cart
+# was loaded (the console's flash), and the sound buffers hold 33 ms, not
+# 100. Lua keeps its 64-bit numbers: with LUA_32BITS TIC-80's own
 # pattern demo draws its dither masks wrong.
-CART_DEFS := -DTIC_CART_BANKS=1 -DTIC_CART_CODE_SIZE=65540 -DTIC_CART_BINARY_SIZE=4 -DTIC_CORE_NO_PAUSE_RAM -DTIC_LAZY_ZBUFFER -DTIC_ZBUFFER_FLOAT -DTIC_BLIT_ROWS
+CART_DEFS := -DTIC_CART_BANKS=1 -DTIC_CART_CODE_SIZE=65540 -DTIC_CART_BINARY_SIZE=4 -DTIC_CORE_NO_PAUSE_RAM -DTIC_LAZY_ZBUFFER -DTIC_ZBUFFER_FLOAT -DTIC_BLIT_ROWS \
+             -DTIC_CART_CODE_EXTERNAL -DTIC_BLIP_DIVISOR=30
 ifneq ($(FULL),1)
 ENGINE_DEFS += $(CART_DEFS)
 endif
