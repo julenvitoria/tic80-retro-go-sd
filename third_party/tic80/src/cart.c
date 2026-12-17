@@ -62,6 +62,9 @@ typedef enum
 // Not TIC-80's: Lua bytecode compiled by tools/tic_prep.py for a build with
 // TIC_CART_CODE_EXTERNAL (tic.h); other builds skip it as an unknown chunk.
 #define CHUNK_LUA_BYTECODE 31
+// Not TIC-80's either: bank 0 as it is in memory, in two pieces, for a build
+// with TIC_CART_BANK_EXTERNAL (tic.h).
+#define CHUNK_BANK_IMAGE 30
 
 typedef struct
 {
@@ -112,7 +115,7 @@ tic_cartridge* loadPngCart(png_buffer buffer)
 
     if(buf.data)
     {
-        tic_cartridge* cart = malloc(sizeof(tic_cartridge));
+        tic_cartridge* cart = calloc(1, sizeof(tic_cartridge));
         tic_cart_load(cart, buf.data, buf.size);
         free(buf.data);
 
@@ -126,6 +129,9 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
 {
 #if defined(TIC_CART_CODE_EXTERNAL)
     free(cart->code.owned); // the last load's copy (the cart starts zeroed: calloc)
+#endif
+#if defined(TIC_CART_BANK_EXTERNAL)
+    free(cart->banks);
 #endif
     memset(cart, 0, sizeof(tic_cartridge));
 #if defined(TIC_CART_CODE_EXTERNAL)
@@ -154,6 +160,29 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
             return;
     }
 
+#if defined(TIC_CART_BANK_EXTERNAL)
+    // bank 0 in place when the cart carries it whole (tic.h), else a copy
+    {
+        const u8* ptr = buffer;
+        // a PNG cart was inflated into a buffer freed below: never in place
+        while(!chunk_cart && end - ptr >= (s32)sizeof(Chunk))
+        {
+            const Chunk* chunk = (const Chunk*)ptr;
+            ptr += sizeof(Chunk);
+            if(chunk->type == CHUNK_BANK_IMAGE && chunk->bank < 2 && chunkSize(chunk) <= end - ptr &&
+               chunkSize(chunk) == (chunk->bank ? (s32)(sizeof(tic_bank) - TIC_BANK_SPLIT) : (s32)TIC_BANK_SPLIT))
+                cart->bank_piece[chunk->bank] = ptr;
+            ptr += chunkSize(chunk);
+        }
+        if(!cart->bank_piece[0] || !cart->bank_piece[1])
+        {
+            cart->bank_piece[0] = cart->bank_piece[1] = NULL;
+            if(!(cart->banks = calloc(1, sizeof(tic_bank))))
+                return; // no memory: an empty cart
+        }
+    }
+#endif
+
     // Every copy stops at the end of the body: a truncated or foreign file must
     // not read past its buffer.
 #define LOAD_CHUNK(to) memcpy(&to, ptr, MIN(MIN((s32)sizeof(to), (s32)(chunk->size ? retro_le_to_cpu16(chunk->size) : TIC_BANK_SIZE)), (s32)(end - ptr)))
@@ -169,7 +198,11 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
             const Chunk* chunk = (Chunk*)ptr;
             ptr += sizeof(Chunk);
 
-            if(chunk->bank >= TIC_CART_BANKS)
+            if(chunk->bank >= TIC_CART_BANKS
+#if defined(TIC_CART_BANK_EXTERNAL)
+               || !cart->banks
+#endif
+            )
             {
                 ptr += chunkSize(chunk);
                 continue;
@@ -193,10 +226,14 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
 #if defined(BUILD_DEPRECATED)
         // workaround to support ancient carts without palette
         // load DB16 palette if it not exists
-        if(EMPTY(cart->bank0.palette.vbank0.data))
+        if(
+#if defined(TIC_CART_BANK_EXTERNAL)
+            cart->banks &&
+#endif
+            EMPTY(cart->banks[0].palette.vbank0.data))
         {
             static const u8 DB16[] = {0x14, 0x0c, 0x1c, 0x44, 0x24, 0x34, 0x30, 0x34, 0x6d, 0x4e, 0x4a, 0x4e, 0x85, 0x4c, 0x30, 0x34, 0x65, 0x24, 0xd0, 0x46, 0x48, 0x75, 0x71, 0x61, 0x59, 0x7d, 0xce, 0xd2, 0x7d, 0x2c, 0x85, 0x95, 0xa1, 0x6d, 0xaa, 0x2c, 0xd2, 0xaa, 0x99, 0x6d, 0xc2, 0xca, 0xda, 0xd4, 0x5e, 0xde, 0xee, 0xd6};
-            memcpy(cart->bank0.palette.vbank0.data, DB16, sizeof DB16);
+            memcpy(cart->banks[0].palette.vbank0.data, DB16, sizeof DB16);
         }
 #endif
     }
@@ -224,7 +261,7 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
 
 #if defined(TIC_CART_CODE_EXTERNAL)
             // Lua bytecode (tic.h): its pieces in place, numbered by the bank
-            if(chunk->type == CHUNK_LUA_BYTECODE)
+            if(chunk->type == CHUNK_LUA_BYTECODE && !chunk_cart)
             {
                 cart->code.bytecode[chunk->bank] = ptr;
                 cart->code.bytecode_size[chunk->bank] = MIN(chunkSize(chunk), (s32)(end - ptr));
@@ -233,8 +270,13 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
             }
 #endif
             // a bank the build does not keep: its data is skipped (code and
-            // the binary are not banked in memory, only in the file)
-            if(chunk->bank >= TIC_CART_BANKS && chunk->type != CHUNK_CODE && chunk->type != CHUNK_BINARY)
+            // the binary are not banked in memory, only in the file); nor is
+            // there any to load when bank 0 is in place
+            if((chunk->bank >= TIC_CART_BANKS
+#if defined(TIC_CART_BANK_EXTERNAL)
+                || !cart->banks
+#endif
+               ) && chunk->type != CHUNK_CODE && chunk->type != CHUNK_BINARY && chunk->type != CHUNK_LANG)
             {
                 ptr += chunkSize(chunk);
                 continue;
@@ -259,10 +301,12 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
                 case CHUNK_CODE:
                     code[chunk->bank] = (struct CodeChunk){MIN(chunkSize(chunk), (s32)(end - ptr)), (char*)ptr};
                     break;
-#if defined(BUILD_DEPRECATED) && !defined(TIC_CART_CODE_EXTERNAL)
+#if defined(BUILD_DEPRECATED)
+#if !defined(TIC_CART_CODE_EXTERNAL) // (code read in place: tools/tic_prep.py inflates it)
                 case CHUNK_CODE_ZIP:
                     tic_tool_unzip(cart->code.data, sizeof(cart->code.data) - 1, ptr, MIN((s32)retro_le_to_cpu16(chunk->size), (s32)(end - ptr)));
                     break;
+#endif
                 case CHUNK_COVER_DEP:
                 {
                     // workaround to load deprecated cover section
@@ -272,8 +316,8 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
                     {
                         if(image->width == TIC80_WIDTH && image->height == TIC80_HEIGHT)
                             for(s32 i = 0; i < TIC80_WIDTH * TIC80_HEIGHT; i++)
-                                tic_tool_poke4(cart->bank0.screen.data, i,
-                                               (u8)tic_nearest_color(cart->bank0.palette.vbank0.colors, (const tic_rgb*)&image->palette[image->buffer[i]], TIC_PALETTE_SIZE));
+                                tic_tool_poke4(cart->banks[0].screen.data, i,
+                                               (u8)tic_nearest_color(cart->banks[0].palette.vbank0.colors, (const tic_rgb*)&image->palette[image->buffer[i]], TIC_PALETTE_SIZE));
 
                         gif_close(image);
                     }
@@ -331,7 +375,7 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
                 only = chunk;
             }
 
-            if(chunks == 1 && only->size > 0 && only->data[only->size - 1] == '\0')
+            if(!chunk_cart && chunks == 1 && only->size > 0 && only->data[only->size - 1] == '\0')
                 cart->code.data = only->data; // read in place (tools/tic_prep.py ends it so)
             else if(chunks && (cart->code.owned = malloc(MIN(total, TIC_CART_CODE_SIZE - 1) + 1)))
             {
@@ -413,6 +457,11 @@ static u8* saveChunk(u8* buffer, ChunkType type, const void* from, s32 size, s32
 s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
 {
     u8* start = buffer;
+
+#if defined(TIC_CART_BANK_EXTERNAL)
+    if(!cart->banks)
+        return 0; // bank 0 in place: this build does not save carts
+#endif
 
 #define SAVE_CHUNK(ID, FROM, BANK) saveChunk(buffer, ID, &FROM, sizeof(FROM), BANK)
 

@@ -37,3 +37,17 @@ void tic_cart_load(tic_cartridge* rom, const u8* buffer, s32 size);
 s32 tic_cart_save(const tic_cartridge* rom, u8* buffer);
 
 tic_cartridge* loadPngCart(png_buffer buffer);
+
+#if defined(TIC_CART_BANK_EXTERNAL)
+// the bytes of bank 0 at offset: in its copy, or in the cart's pieces (tic.h);
+// NULL with no cart
+static inline u8* tic_cart_bank_at(const tic_cartridge* cart, s32 offset)
+{
+    if(cart->banks)
+        return (u8*)cart->banks + offset;
+    if(!cart->bank_piece[0])
+        return NULL;
+    return offset < (s32)TIC_BANK_SPLIT ? (u8*)cart->bank_piece[0] + offset
+                                        : (u8*)cart->bank_piece[1] + offset - TIC_BANK_SPLIT;
+}
+#endif

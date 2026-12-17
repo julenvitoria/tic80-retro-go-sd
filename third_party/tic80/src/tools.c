@@ -209,7 +209,7 @@ void tic_tool_load_section(tic_mem* tic, const tic_cartridge* cart, const char* 
             FOR(const struct Section*, it, Sections)
         if(strcmp(section, it->name) == 0)
         {
-            memcpy((u8*)&tic->cart.bank0 + it->offset, (const u8*)&cart->bank0 + it->offset, it->size);
+            memcpy((u8*)&tic->cart.banks[0] + it->offset, (const u8*)&cart->banks[0] + it->offset, it->size);
             break;
         }
     }

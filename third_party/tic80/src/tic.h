@@ -541,13 +541,31 @@ typedef struct
     tic_palettes palette;
 } tic_bank;
 
+#if defined(TIC_CART_BANK_EXTERNAL)
+#include <stddef.h>
+#if TIC_CART_BANKS != 1
+#error "TIC_CART_BANK_EXTERNAL keeps bank 0 only: TIC_CART_BANKS=1"
+#endif
+// Bank 0 where the loaded cart has it, not copied (a port whose carts stay
+// mapped while they run): tools/tic_prep.py writes the bank as it is in
+// memory, in two chunks of type 30 split where sfx starts, so that no
+// section a sync() copies straddles them. A cart without them is loaded
+// into a copy, banks. Only bank 0 is kept so.
+#define TIC_BANK_SPLIT offsetof(tic_bank, sfx)
+#endif
+
 typedef struct
 {
+#if defined(TIC_CART_BANK_EXTERNAL)
+    tic_bank* banks;            // a copy: a cart without the pieces, or written to
+    const u8* bank_piece[2];    // or bank 0 in place: below TIC_BANK_SPLIT, and from it
+#else
     union
     {
         tic_bank bank0;
         tic_bank banks[TIC_CART_BANKS];
     };
+#endif
 
     tic_code code;
     tic_binary binary;

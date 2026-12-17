@@ -42,7 +42,10 @@ python3 tools/tic_prep.py mygame.tic --info     # what it holds, and what the co
 
 With lupa it compiles the Lua code on the PC: the console then needs
 neither Lua's parser nor the source, which leaves 100 KB and more to the
-game -- large carts fit only so. [docs/carts.md](docs/carts.md): the 30
+game -- large carts fit only so. The cart's sprites, map and sound are
+written as the engine has them in memory, and read from the flash. And
+when `--out-dir` is a card's `roms/tic80`, each cart's own cover goes to
+`covers/tic80` for the launcher. [docs/carts.md](docs/carts.md): the 30
 most played carts of tic80.com, tried.
 
 ## Controls
@@ -61,7 +64,7 @@ most played carts of tic80.com, tried.
 - **Sound:** the four channels at 44100 Hz, mono.
 - **Saves:** the cart's persistent memory (`pmem`) is kept in
   `/data/tic80/<cart>.pmem`. retro-go's save states are not supported yet.
-- **Memory:** about 630 KB for the engine (240 KB of it) and the cart's Lua
+- **Memory:** about 630 KB for the engine (160 KB of it) and the cart's Lua
   data. Most carts fit; one that keeps more data stops with "not enough
   memory" (TIC-80's big `quest` demo does). Of tic80.com's 30 most played,
   17 run and 6 run out of memory ([docs/carts.md](docs/carts.md)).

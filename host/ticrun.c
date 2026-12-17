@@ -2,7 +2,7 @@
 
      build/ticrun CART.tic [--frames N] [--shot F[,F...]] [--out DIR]
                            [--wav FILE] [--press F:BUTTONS[,F:BUTTONS...]]
-                           [--heap-cap BYTES]
+                           [--heap-cap BYTES] [--dump-bank FILE]
 
    Runs a cart for N frames (default 300) at a fixed clock -- time() moves
    1000/60 ms a frame, so every run of the same cart and presses gives the
@@ -16,7 +16,8 @@
    At the end it prints the memory: the engine's structures and the most
    the heap held at once (malloc is wrapped: -Wl,--wrap), which is what
    has to fit in the console's RAM. --heap-cap makes allocations past it
-   fail, as on the console when its heap is full. */
+   fail, as on the console when its heap is full. --dump-bank writes bank 0
+   as the engine loaded it (tools/tic_prep.py's bank image is checked so). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,7 @@
 #include "tic80.h"
 #include "api.h"
 #include "core/core.h"
+#include "cart.h"
 
 /* ------------------------------------------------------------ heap count */
 
@@ -176,7 +178,7 @@ static void on_exit_cb(void) { exited = 1; }
 
 int main(int argc, char **argv)
 {
-    const char *cart = NULL, *outdir = ".", *wav = NULL;
+    const char *cart = NULL, *outdir = ".", *wav = NULL, *dump_bank = NULL;
     long frames = 300;
     long shots[64];
     int nshots = 0;
@@ -187,6 +189,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--out") && i + 1 < argc) outdir = argv[++i];
         else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav = argv[++i];
         else if (!strcmp(argv[i], "--heap-cap") && i + 1 < argc) heap_cap = (size_t)strtoul(argv[++i], NULL, 0);
+        else if (!strcmp(argv[i], "--dump-bank") && i + 1 < argc) dump_bank = argv[++i];
         else if (!strcmp(argv[i], "--press") && i + 1 < argc) npress = parse_presses(argv[++i], presses, 64);
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc) {
             for (char *s = argv[++i]; *s && nshots < 64;) {
@@ -221,6 +224,19 @@ int main(int argc, char **argv)
     tic80_load(tic, data, (s32)size);
     /* not freed: built as the console is (TIC_CART_CODE_EXTERNAL), the engine
        reads the cart's code where it was loaded, as from the console's flash */
+
+    if (dump_bank) {                          /* bank 0 as the engine loaded it */
+        tic_mem *mem = (tic_mem *)tic;
+        FILE *o = fopen(dump_bank, "wb");
+        if (!o) { perror(dump_bank); return 1; }
+#if defined(TIC_CART_BANK_EXTERNAL)
+        for (size_t off = 0; off < sizeof(tic_bank); off++)
+            fputc(tic_cart_bank_at(&mem->cart, (s32)off) ? *tic_cart_bank_at(&mem->cart, (s32)off) : 0, o);
+#else
+        fwrite(&mem->cart.banks[0], 1, sizeof(tic_bank), o);
+#endif
+        fclose(o);
+    }
 
     FILE *w = wav ? fopen(wav, "wb") : NULL;
     uint32_t wav_samples = 0;

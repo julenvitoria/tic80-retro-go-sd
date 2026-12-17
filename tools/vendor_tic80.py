@@ -47,6 +47,11 @@ build is checked against frame by frame. patches/tic80-console.patch:
   tools/tic_prep.py writes it; copied otherwise (64 KB of RAM).
 - TIC_BLIP_DIVISOR: the sound buffers' size, a fraction of a second (35 KB
   at upstream's tenth).
+- TIC_CART_BANK_EXTERNAL: bank 0 read where the loaded cart has it, as
+  tools/tic_prep.py writes it (two chunks of type 30, the bank as it is in
+  memory); a cart without them, or one sync() writes to, gets a copy (82 KB).
+- Lua bytecode in chunks of type 31, loaded with lua_load a piece at a time
+  (tools/tic_prep.py compiles the cart's Lua on the PC).
 
 To change one: edit third_party/, then write the patch again from the
 pristine copy (git diff <the vendoring commit> -- third_party/tic80

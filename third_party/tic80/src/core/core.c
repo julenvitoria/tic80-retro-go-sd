@@ -30,6 +30,9 @@
 #include "draw_cache.h"
 #endif
 #include "tilesheet.h"
+#if defined(TIC_CART_BANK_EXTERNAL)
+#include "cart.h"
+#endif
 
 #include <assert.h>
 #include <string.h>
@@ -242,25 +245,44 @@ void tic_api_sync(tic_mem* tic, u32 mask, s32 bank, bool toCart)
     if(bank >= TIC_CART_BANKS)
         return;
 
+#if defined(TIC_CART_BANK_EXTERNAL)
+    // bank 0 in place is read-only: written to, it is copied first
+    if(toCart && !tic->cart.banks && tic->cart.bank_piece[0])
+    {
+        if(!(tic->cart.banks = malloc(sizeof(tic_bank))))
+            return;
+        memcpy(tic->cart.banks, tic->cart.bank_piece[0], TIC_BANK_SPLIT);
+        memcpy((u8*)tic->cart.banks + TIC_BANK_SPLIT, tic->cart.bank_piece[1], sizeof(tic_bank) - TIC_BANK_SPLIT);
+        tic->cart.bank_piece[0] = tic->cart.bank_piece[1] = NULL;
+    }
+    if(!tic->cart.banks && !tic->cart.bank_piece[0])
+        return; // no cart
+#endif
+
     for(s32 i = 0; i < Count; i++)
     {
         u32 sectionMask = Sections[i].mask;
         if(mask & sectionMask)
         {
-            tic_bank* bankPtr = &tic->cart.banks[bank];
+#if defined(TIC_CART_BANK_EXTERNAL)
+            u8* section = tic_cart_bank_at(&tic->cart, Sections[i].bank);
+#else
+            u8* section = (u8*)&tic->cart.banks[bank] + Sections[i].bank;
+#endif
             s32 size = Sections[i].size;
 
             if(sectionMask == tic_sync_palette)
             {
                 // palette syncing is a special case where we copy both vbank0 and vbank1 palettes
-                sync(vbank0(core)->palette.data, bankPtr->palette.vbank0.data, size, toCart);
+                tic_palettes* palettes = (tic_palettes*)section;
+                sync(vbank0(core)->palette.data, palettes->vbank0.data, size, toCart);
 
-                if(!EMPTY(bankPtr->palette.vbank1.data))
-                    sync(vbank1(core)->palette.data, bankPtr->palette.vbank1.data, size, toCart);
+                if(!EMPTY(palettes->vbank1.data))
+                    sync(vbank1(core)->palette.data, palettes->vbank1.data, size, toCart);
             }
             else
             {
-                sync(tic->ram->data + Sections[i].ram, (u8*)bankPtr + Sections[i].bank, size, toCart);
+                sync(tic->ram->data + Sections[i].ram, section, size, toCart);
             }
         }
     }
@@ -327,7 +349,15 @@ static void resetVbank(tic_mem* memory)
 
     static const u8 DefaultMapping[] = {0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe};
     memcpy(memory->ram->vram.mapping, DefaultMapping, sizeof DefaultMapping);
+#if defined(TIC_CART_BANK_EXTERNAL)
+    const u8* palette = tic_cart_bank_at(&memory->cart, offsetof(tic_bank, palette.vbank0));
+    if(palette)
+        memcpy(&memory->ram->vram.palette, palette, sizeof(tic_palette));
+    else
+        ZEROMEM(memory->ram->vram.palette);
+#else
     memory->ram->vram.palette = memory->cart.bank0.palette.vbank0;
+#endif
     memory->ram->vram.blit.segment = TIC_DEFAULT_BLIT_MODE;
 }
 
@@ -413,7 +443,12 @@ static void cart2ram(tic_mem* memory)
     };
 
     // don't sync empty screen
+#if defined(TIC_CART_BANK_EXTERNAL)
+    const u8* screen = tic_cart_bank_at(&memory->cart, offsetof(tic_bank, screen));
+    tic_api_sync(memory, !screen || tic_tool_empty(screen, sizeof(tic_screen)) ? noscreen : all, 0, false);
+#else
     tic_api_sync(memory, EMPTY(memory->cart.bank0.screen.data) ? noscreen : all, 0, false);
+#endif
 }
 
 static void tic_close_current_vm(tic_core* core)

@@ -43,8 +43,12 @@ python3 tools/tic_prep.py mijuego.tic --info     # qué tiene, y qué no puede e
 
 Con lupa compila el código Lua en el PC: la consola ya no necesita ni el
 compilador de Lua ni el código fuente, y le quedan 100 KB o más al juego --
-los cartuchos grandes solo caben así. [docs/cartuchos.md](docs/cartuchos.md):
-los 30 cartuchos más jugados de tic80.com, probados.
+los cartuchos grandes solo caben así. Los gráficos, el mapa y los sonidos
+del cartucho se guardan tal como los tiene el motor en memoria, y se leen de
+la flash. Y si `--out-dir` es el `roms/tic80` de una tarjeta, la portada de
+cada cartucho va a `covers/tic80` para el menú.
+[docs/cartuchos.md](docs/cartuchos.md): los 30 cartuchos más jugados de
+tic80.com, probados.
 
 ## Controles
 
@@ -62,7 +66,7 @@ los 30 cartuchos más jugados de tic80.com, probados.
 - **Sonido:** los cuatro canales a 44100 Hz, en mono.
 - **Partidas:** la memoria persistente del cartucho (`pmem`) se guarda en
   `/data/tic80/<cartucho>.pmem`. Los save states de retro-go aún no están.
-- **Memoria:** unos 630 KB para el motor (240 KB de ellos) y los datos de Lua
+- **Memoria:** unos 630 KB para el motor (160 KB de ellos) y los datos de Lua
   del cartucho. La mayoría caben; uno que guarde más datos se para con "not
   enough memory" (le pasa a la demo grande `quest` de TIC-80). De los 30 más
   jugados de tic80.com van 17 y 6 se quedan sin memoria

@@ -26,10 +26,24 @@ can:
 - Text code is stored uncompressed (a CHUNK_CODE_ZIP is inflated here) as
   one chunk ending in a zero byte, which the core reads in place, from the
   flash, instead of copying it.
+- Bank 0 (sprites, map, sound, palette...) is written as the engine has it
+  in memory after loading the cart, in two chunks of type 30: the core
+  reads it in place, from the flash, instead of copying it (82 KB). Other
+  banks' data is dropped (the core keeps bank 0 only).
 - The deprecated GIF cover is dropped (it is only the picture the studio
   shows); everything else is copied as it was.
 
+--text writes instead a plain .tic, as TIC-80 itself reads it: the code as
+text and the data chunks as they were (a CHUNK_CODE_ZIP inflated, the GIF
+cover dropped) -- what tests/regress.py gives upstream's engine.
+
 The name is the input's, with .tic.
+
+Covers: retro-go's launcher shows a cover for each game from
+/covers/<system>/<name>.img (a JPEG). The cart's own cover -- its screen,
+or an old cart's GIF -- is written there, 128 pixels wide as retro-go's
+gencovers.py makes them: into covers/<system> beside roms/<system> when
+--out-dir is such a directory, or into --covers. Needs Pillow.
 
 --info prints what the cart holds instead: its language, the banks it
 uses and its size, and why the console may not run it (a language the core
@@ -48,6 +62,7 @@ CHUNK = dict(DUMMY=0, TILES=1, SPRITES=2, COVER_DEP=3, MAP=4, CODE=5, FLAGS=6, S
              DEFAULT=17, SCREEN=18, BINARY=19, LANG=20)
 CHUNK_NAME = {v: k for k, v in CHUNK.items()}
 LUA_BYTECODE = 31          # not TIC-80's: the core's (third_party/tic80/src/cart.c)
+BANK_IMAGE = 30            # not TIC-80's either: bank 0 as it is in memory, in two pieces
 PIECE = 65535              # bytes of bytecode a chunk
 BANK_SIZE = 65536
 
@@ -194,6 +209,121 @@ def from_project(text, ext):
     return chunks, code_b
 
 
+# ------------------------------------------------------------ bank image
+
+# tic_bank (tic.h): where each chunk's data goes, its size; the image's size
+# and where it is split (where sfx starts: no section straddles the pieces)
+BANK_FIELDS = {
+    CHUNK["SCREEN"]: (0, 16320), CHUNK["TILES"]: (16320, 8192), CHUNK["SPRITES"]: (24512, 8192),
+    CHUNK["MAP"]: (32704, 32640), CHUNK["WAVEFORM"]: (65344, 256), CHUNK["SAMPLES"]: (65600, 4224),
+    CHUNK["PATTERNS"]: (69824, 11520), CHUNK["MUSIC"]: (81344, 408), CHUNK["FLAGS"]: (81752, 512),
+    CHUNK["PALETTE"]: (82264, 96),
+}
+BANK_BYTES, BANK_SPLIT = 82360, 65344
+BANK_DATA = set(BANK_FIELDS) | {CHUNK["DEFAULT"], CHUNK["PATTERNS_DEP"], CHUNK["COVER_DEP"]}
+# cart.c's defaults: Sweetie16 for CHUNK_DEFAULT, its waveforms, and DB16 for
+# an ancient cart without a palette
+SWEETIE16 = bytes.fromhex("1a1c2c5d275db13e53ef7d57ffcd75a7f07038b76425717929366f3b5dc941a6f673eff7f4f4f494b0c2566c86333c57")
+WAVEFORMS = bytes.fromhex("00000000ffffffff00000000ffffffff1032547698badcfeefcdab89674523011032547698badcfe1032547698badcfe")
+DB16 = bytes.fromhex("140c1c44243430346d4e4a4e854c30346524d04648757161597dced27d2c8595a16daa2cd2aa996dc2cadad45edeeed6")
+
+
+def convert_old_patterns(b):
+    """cart.c's CHUNK_PATTERNS_DEP: a row with a note and no command gets its
+    old volume as a volume command. tic_track_row, little-endian: byte 0 note
+    (bits 0-3) and param1 (4-7); byte 1 param2 (0-3) and command (4-6)."""
+    for k in range(69824, 69824 + 11520, 3):
+        note, param1, command = b[k] & 15, b[k] >> 4, (b[k + 1] >> 4) & 7
+        if note >= 4 and command == 0:           # NoteStart, tic_music_cmd_empty
+            v = 15 - param1                        # MAX_VOLUME - param1
+            b[k] = note | v << 4
+            b[k + 1] = (b[k + 1] & 0x80) | 1 << 4 | v   # sfxhi kept, tic_music_cmd_volume
+    return b
+
+
+def bank_image(chunks):
+    """bank 0 as tic_cart_load leaves it in memory (src/cart.c, with
+    BUILD_DEPRECATED); checked against the engine byte for byte
+    (build/ticrun --dump-bank)"""
+    b = bytearray(BANK_BYTES)
+
+    def put(ctype, payload):
+        off, size = BANK_FIELDS[ctype]
+        n = min(size, len(payload))
+        b[off:off + n] = payload[:n]
+
+    for ctype, bank, payload in chunks:          # palettes first, as cart.c
+        if bank:
+            continue
+        if ctype == CHUNK["PALETTE"]:
+            put(ctype, payload)
+        elif ctype == CHUNK["DEFAULT"]:
+            b[82264:82264 + len(SWEETIE16)] = SWEETIE16
+            b[65344:65344 + len(WAVEFORMS)] = WAVEFORMS
+    if not any(b[82264:82312]):
+        b[82264:82264 + len(DB16)] = DB16
+    for ctype, bank, payload in chunks:
+        if bank:
+            continue
+        if ctype == CHUNK["PATTERNS_DEP"]:
+            put(CHUNK["PATTERNS"], payload)
+            convert_old_patterns(b)
+        elif ctype in BANK_FIELDS and ctype != CHUNK["PALETTE"]:
+            put(ctype, payload)
+    return bytes(b)
+
+
+# ------------------------------------------------------------------ covers
+
+COVER_W = 128              # as retro-go's tools/gencovers.py makes them (at most 186x100)
+
+
+def cover_picture(chunks):
+    """the cart's cover as a 240x136 RGB picture (Pillow), or None: its screen
+    (bank 0's SCREEN, 4 bits a pixel in its palette), else the GIF cover of
+    an old cart"""
+    from PIL import Image
+    b = bank_image(chunks)
+    if b and any(b[0:16320]):
+        pal = b[82264:82312]
+        im = Image.new("RGB", (240, 136))
+        px = im.load()
+        for i in range(240 * 136):
+            c = (b[i >> 1] >> (4 * (i & 1))) & 15          # tic_tool_peek4: low nibble first
+            px[i % 240, i // 240] = (pal[3 * c], pal[3 * c + 1], pal[3 * c + 2])
+        return im
+    gif = next((p for t, bk, p in chunks if t == CHUNK["COVER_DEP"] and not bk), None)
+    if gif:
+        import io
+        try:
+            return Image.open(io.BytesIO(gif)).convert("RGB")
+        except OSError:
+            return None
+    return None
+
+
+def write_cover(chunks, path):
+    """retro-go's cover: a JPEG thumbnail named .img (its CoverFlow); False
+    when the cart has no cover"""
+    im = cover_picture(chunks)
+    if im is None:
+        return False
+    from PIL import Image
+    h = round(im.size[1] * COVER_W / im.size[0])
+    im = im.resize((COVER_W, h), Image.Resampling.LANCZOS)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    im.save(path, format="JPEG", optimize=True, quality=85)
+    return True
+
+
+def covers_dir_for(out_dir):
+    """.../roms/<system> -> .../covers/<system>, as the card is laid out"""
+    parts = os.path.normpath(os.path.abspath(out_dir)).split(os.sep)
+    if len(parts) >= 2 and parts[-2] == "roms":
+        return os.sep.join(parts[:-2] + ["covers", parts[-1]])
+    return None
+
+
 # --------------------------------------------------------------- bytecode
 
 LUA_HEADER = b"\x1bLua\x53\x00\x19\x93\r\n\x1a\n"
@@ -306,10 +436,8 @@ def load(path):
             code_banks[bank] = payload
         elif ctype == CHUNK["CODE_ZIP"]:
             zipped = zlib.decompress(payload)
-        elif ctype == CHUNK["COVER_DEP"]:
-            continue
         else:
-            chunks.append((ctype, bank, payload))
+            chunks.append((ctype, bank, payload))   # (the GIF cover too: the cover thumbnail's)
     if zipped is not None:
         code = zipped
     else:   # banks joined last first, as cart.c does (RFOR)
@@ -337,7 +465,7 @@ def problems(chunks, code):
         out.append(f"written in {lang}: the core runs {', '.join(sorted(CORE_LANGS))}")
     if len(code) > BANK_SIZE:
         out.append(f"{len(code)} bytes of code: over one 64 KB bank (a PRO cart): it fits only compiled (lupa)")
-    banks = sorted({b for t, b, p in chunks if b and t not in (CHUNK["LANG"],)})
+    banks = sorted({b for t, b, p in chunks if b and t not in (CHUNK["LANG"], BANK_IMAGE, LUA_BYTECODE)})
     if banks:
         out.append(f"data in bank{'s' if len(banks) > 1 else ''} {', '.join(map(str, banks))} (a PRO cart): "
                    "the core keeps bank 0")
@@ -380,8 +508,17 @@ def header_of(code):
     return text
 
 
-def save(chunks, code, path, bytecode=None):
+def save(chunks, code, path, bytecode=None, plain=False):
     out = bytearray()
+    chunks = [(t, b, p) for t, b, p in chunks if t != CHUNK["COVER_DEP"]]   # only the studio shows it
+    image = None if plain else bank_image(chunks)
+    if image:
+        # bank 0 as the engine has it in memory, read in place from the flash
+        # (the core's TIC_CART_BANK_EXTERNAL): its data chunks are not needed,
+        # nor other banks', which the core skips
+        chunks = [(t, b, p) for t, b, p in chunks if t not in BANK_DATA]
+        out += write_chunk(BANK_IMAGE, 0, image[:BANK_SPLIT])
+        out += write_chunk(BANK_IMAGE, 1, image[BANK_SPLIT:])
     for ctype, bank, payload in chunks:
         out += write_chunk(ctype, bank, payload)
     if bytecode:
@@ -412,13 +549,26 @@ def main():
     ap.add_argument("carts", nargs="+")
     ap.add_argument("--out-dir", help="where the .tic files go")
     ap.add_argument("--info", action="store_true", help="only say what each cart holds")
+    ap.add_argument("--covers", help="where the launcher's covers go (default: covers/<system> beside "
+                                     "roms/<system> when --out-dir is that)")
+    ap.add_argument("--no-covers", action="store_true", help="no covers")
     ap.add_argument("--text", action="store_true",
-                    help="keep the Lua code as text instead of compiling it (needs more of the console's memory)")
+                    help="a plain .tic, as TIC-80 itself reads it: the code as text, the data chunks as they "
+                         "were (the core runs it, with more of the console's memory)")
     a = ap.parse_args()
     if not a.info and not a.out_dir:
         ap.error("--out-dir or --info")
     bad = 0
     warned_lupa = False
+    covers = None
+    if a.out_dir and not a.no_covers:
+        covers = a.covers or covers_dir_for(a.out_dir)
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            if covers:
+                print("  ! no Pillow (pip install pillow): no covers", file=sys.stderr)
+            covers = None
     for path in a.carts:
         try:
             chunks, code = load(path)
@@ -440,8 +590,12 @@ def main():
                     warned_lupa = True
                 # a cart over 64 KB of code (a PRO cart) still fits as bytecode
                 why = [w for w in why if not (bc and "bytes of code" in w)]
-            n = save(chunks, code, out, bc)
+            n = save(chunks, code, out, bc, plain=a.text)
             print(f"{out}: {n} B ({lang}{', compiled' if bc else ''})")
+            if covers:
+                cover = os.path.join(covers, os.path.splitext(os.path.basename(out))[0] + ".img")
+                if not write_cover(chunks, cover):
+                    print("  (no cover: the cart has neither a screen nor a cover image)")
             for w in why:
                 print(f"  ! {w}")
         except (CartError, OSError, zlib.error, ValueError) as e:
