@@ -70,7 +70,9 @@ def main():
         m = re.search(r": (\w+), \d+ B of code", text)
         lang = m.group(1) if m else "?"
         warn = [l.strip()[2:] for l in text.splitlines() if l.strip().startswith("!")]
-        if info.returncode or lang != "lua":
+        # a language tic_prep.py turns into Lua (Fennel) is run as Lua
+        unsupported = any(w.startswith("written in") for w in warn)
+        if info.returncode or unsupported or lang == "?":
             rows.append((name, lang, "not Lua" if lang not in ("lua", "?") else "unreadable", 0, 0,
                          "; ".join(warn) or text.strip().splitlines()[-1]))
             continue

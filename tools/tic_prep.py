@@ -32,6 +32,10 @@ can:
   banks' data is dropped (the core keeps bank 0 only).
 - The deprecated GIF cover is dropped (it is only the picture the studio
   shows); everything else is copied as it was.
+- A Fennel cart is turned into Lua first, by Fennel's own compiler
+  (third_party/fennel/fennel.lua, run with lupa) the way TIC-80 runs it:
+  then it is a Lua cart, compiled like the others, its leading comments
+  kept with Lua's "--" and "script: lua", its LANG chunk Lua's.
 
 --text writes instead a plain .tic, as TIC-80 itself reads it: the code as
 text and the data chunks as they were (a CHUNK_CODE_ZIP inflated, the GIF
@@ -90,6 +94,11 @@ LANGS = [
     (19, "scheme", ";;", ".scm"), (20, "python", "#", ".py"), (22, "forth", "\\", ".fth"),
 ]
 CORE_LANGS = {"lua"}           # what the console core is built with
+# Languages that compile to Lua: turned into Lua here, on the PC, so the
+# console runs them as it runs a Lua cart (and with lupa, compiled)
+TRANSLATED = {"fennel"}
+FENNEL_LUA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "third_party", "fennel", "fennel.lua")
+LUA_ID = 10
 
 
 class CartError(Exception):
@@ -461,8 +470,9 @@ def language(chunks, code):
 def problems(chunks, code):
     out = []
     lang = language(chunks, code)
-    if lang not in CORE_LANGS:
-        out.append(f"written in {lang}: the core runs {', '.join(sorted(CORE_LANGS))}")
+    if lang not in CORE_LANGS and lang not in TRANSLATED:
+        out.append(f"written in {lang}: the core runs {', '.join(sorted(CORE_LANGS))}, "
+                   f"and {', '.join(sorted(TRANSLATED))} turned into Lua")
     if len(code) > BANK_SIZE:
         out.append(f"{len(code)} bytes of code: over one 64 KB bank (a PRO cart): it fits only compiled (lupa)")
     banks = sorted({b for t, b, p in chunks if b and t not in (CHUNK["LANG"], BANK_IMAGE, LUA_BYTECODE)})
@@ -471,10 +481,55 @@ def problems(chunks, code):
                    "the core keeps bank 0")
     if any(t == CHUNK["BINARY"] for t, b, p in chunks):
         out.append("a WASM binary: the core has no WASM")
-    inp = metatag(code, "input", "--")
+    inp = metatag(code, "input", comment_of(lang))
     if inp in (b"mouse", b"keyboard"):
         out.append(f"played with the {inp.decode()} (-- input: {inp.decode()}): the console has only buttons")
     return lang, out
+
+
+def comment_of(lang):
+    return next((l[2] for l in LANGS if l[1] == lang), "--")
+
+
+def fennel_to_lua(code):
+    """a Fennel cart's code as Lua, compiled by Fennel's own compiler the way
+    TIC-80 runs it (src/api/fennel.c: fennel.eval with allowedGlobals false;
+    a strict cart's checks only add errors, not code)"""
+    try:
+        from lupa import lua53
+    except ImportError:
+        raise CartError("a Fennel cart is turned into Lua with lupa (pip install lupa)")
+    rt = lua53.LuaRuntime(encoding=None)
+    with open(FENNEL_LUA, "rb") as f:
+        fennel = rt.execute(f.read())
+    rt.globals().package.loaded[b"fennel"] = fennel
+    compile_ = rt.eval(b"function(fennel, src) "
+                       b"local ok, out = pcall(fennel.compileString, src, "
+                       b"{allowedGlobals = false, filename = 'game.fnl'}) "
+                       b"if ok then return out, false end return false, tostring(out) end")
+    lua, err = compile_(fennel, code)
+    if not lua:
+        raise CartError(f"the Fennel code does not compile: {err.decode('utf-8', 'replace') if err else '?'}")
+    return bytes(lua)
+
+
+def to_lua(chunks, code, lang):
+    """(chunks, code) of a cart in a language that compiles to Lua, as a Lua
+    cart: the code compiled, after its leading comment lines (title, author,
+    tags) with Lua's comment and "script: lua"; the LANG chunk, Lua's"""
+    comment = comment_of(lang).encode()
+    head = []
+    for line in code.split(b"\n"):
+        if not line.startswith(comment):
+            break
+        body = line[len(comment):]
+        if re.match(rb"\s*script\s*:", body):
+            continue
+        head.append(b"--" + body)
+    head.append(b"-- script: lua")
+    lua = {"fennel": fennel_to_lua}[lang](code)
+    chunks = [(t, b, p) for t, b, p in chunks if t != CHUNK["LANG"]] + [(CHUNK["LANG"], 0, bytes([LUA_ID]))]
+    return chunks, b"\n".join(head) + b"\n" + lua
 
 
 def metatag(code, tag, comment):
@@ -581,6 +636,10 @@ def main():
                 continue
             os.makedirs(a.out_dir, exist_ok=True)
             out = os.path.join(a.out_dir, os.path.splitext(os.path.basename(path))[0] + ".tic")
+            source_lang = lang
+            if lang in TRANSLATED:
+                chunks, code = to_lua(chunks, code, lang)
+                lang = "lua"
             bc = None
             if lang == "lua" and not a.text:
                 bc = lua_bytecode(code)
@@ -591,7 +650,8 @@ def main():
                 # a cart over 64 KB of code (a PRO cart) still fits as bytecode
                 why = [w for w in why if not (bc and "bytes of code" in w)]
             n = save(chunks, code, out, bc, plain=a.text)
-            print(f"{out}: {n} B ({lang}{', compiled' if bc else ''})")
+            print(f"{out}: {n} B ({source_lang}{' as Lua' if source_lang != lang else ''}"
+                  f"{', compiled' if bc else ''})")
             if covers:
                 cover = os.path.join(covers, os.path.splitext(os.path.basename(out))[0] + ".img")
                 if not write_cover(chunks, cover):

@@ -19,6 +19,9 @@ What is copied, and what is not:
 - third_party/lua: Lua 5.3 as TIC-80 pins it, without the stand-alone
   interpreter, compiler and test files.
 - third_party/blip-buf: the band-limited sound buffer the sound chip uses.
+- third_party/fennel/fennel.lua: Fennel's compiler, which tools/tic_prep.py
+  runs on the PC (with lupa) to turn a Fennel cart into Lua; not built
+  into the core. TIC-80's Lua demos and its Fennel demo go to tests/carts.
 - tests/carts: TIC-80's own Lua demos (MIT, as the engine), the carts
   `make test` runs; tools/tic_prep.py reads them as they are (text projects).
 
@@ -110,7 +113,7 @@ def main():
         if not os.path.exists(os.path.join(src, need)):
             sys.exit(f"{src}: no {need} (are the vendor/lua and vendor/blip-buf submodules checked out?)")
 
-    for sub in ("tic80", "lua", "blip-buf"):
+    for sub in ("tic80", "lua", "blip-buf", "fennel"):
         shutil.rmtree(os.path.join(dest, sub), ignore_errors=True)
 
     t = os.path.join(dest, "tic80")
@@ -135,12 +138,17 @@ def main():
         if f.endswith((".c", ".h")) and f not in LUA_SKIP:
             copy(os.path.join(lua_src, f), os.path.join(l, f))
 
+    # Fennel's compiler (one Lua file, MIT, in TIC-80's own tree): not built
+    # into the core, but run by tools/tic_prep.py on the PC to turn a Fennel
+    # cart into Lua
+    copy(os.path.join(src, "vendor", "fennel", "fennel.lua"), os.path.join(dest, "fennel", "fennel.lua"))
+
     tc = os.path.join(dest, "..", "tests", "carts")
     shutil.rmtree(tc, ignore_errors=True)
     os.makedirs(tc)
     demos = os.path.join(src, "demos")
     for f in sorted(os.listdir(demos)):
-        if f.endswith(".lua"):
+        if f.endswith((".lua", ".fnl")):
             copy(os.path.join(demos, f), os.path.join(tc, f))
     copy(os.path.join(src, "LICENSE"), os.path.join(tc, "LICENSE"))
 

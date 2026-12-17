@@ -3,7 +3,8 @@
 
     python3 tests/regress.py [--frames N] [--carts DIR] [--heap-cap BYTES]
 
-Every cart in tests/carts (TIC-80's Lua demos) is turned into a .tic by
+Every cart in tests/carts (TIC-80's Lua demos, and its Fennel demo, which
+tic_prep.py turns into Lua) is turned into a .tic by
 tools/tic_prep.py twice -- compiled to the console's bytecode (as a card
 gets it) and as text -- and run for N frames (default 600) by the console's
 build, 32-bit as the console is (build/m32/ticrun: the bytecode, a trimmed
@@ -50,7 +51,7 @@ def main():
     atexit.register(shutil.rmtree, scratch, True)
 
     carts = sorted(os.path.join(a.carts, f) for f in os.listdir(a.carts)
-                   if f.endswith((".lua", ".tic", ".png")))
+                   if f.endswith((".lua", ".fnl", ".tic", ".png")))
     text_dir = os.path.join(scratch, "text")
     prep = os.path.join(ROOT, "tools", "tic_prep.py")
     subprocess.run([sys.executable, prep, *carts, "--out-dir", scratch], check=True, capture_output=True)

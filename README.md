@@ -7,8 +7,10 @@ The [TIC-80](https://tic80.com) fantasy console as an external core for the
 Lua API), trimmed to fit the console's memory and checked frame by frame
 against the original on the PC.
 
-- **Lua carts.** Other languages (JavaScript, Python, Fennel...) are not
-  built in: they would not fit next to Lua.
+- **Lua carts, and Fennel ones**: `tools/tic_prep.py` turns Fennel into
+  Lua on the PC, with Fennel's own compiler, so the console runs it as Lua.
+  Other languages (JavaScript, Wren, MoonScript, Python...) are not built
+  in: they would not fit next to Lua.
 - **Free carts**: bank 0 and up to 64 KB of code. PRO carts' extra banks
   are skipped.
 - No game is included: carts are their authors'. TIC-80's own demos are
