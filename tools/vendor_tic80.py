@@ -49,7 +49,9 @@ build is checked against frame by frame. patches/tic80-console.patch:
   at upstream's tenth).
 
 To change one: edit third_party/, then write the patch again from the
-pristine copy (git diff <the vendoring commit> -- third_party).
+pristine copy (git diff <the vendoring commit> -- third_party/tic80
+third_party/lua third_party/blip-buf: not third_party/tlsf, which is not vendored
+here).
 """
 import argparse
 import os
