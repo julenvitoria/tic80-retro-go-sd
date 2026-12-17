@@ -29,7 +29,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq gcc-multilib
-          python3 -m pip install pillow
+          python3 -m pip install pillow lupa
           wget -q -O toolchain.tar.xz \
             https://gitlab.arm.com/api/v4/projects/tooling%2Fgnu-toolchains-for-arm/packages/generic/gnu-toolchain/15.2.rel1/arm-gnu-toolchain-15.2.rel1-x86_64-arm-none-eabi.tar.xz
           tar -xf toolchain.tar.xz -C "$RUNNER_TEMP"

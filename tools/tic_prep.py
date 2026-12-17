@@ -13,11 +13,23 @@ CART is any of the forms TIC-80 itself opens:
   "-- <TILES>" sections), as the studio saves and as TIC-80's own demos are.
 
 What comes out is a .tic the core loads without zlib, PNG or GIF -- those
-are not built into it: the code is stored uncompressed (a CHUNK_CODE_ZIP is
-inflated here) as one chunk ending in a zero byte, which the core reads in
-place, from the flash, instead of copying it into RAM; the deprecated GIF
-cover is dropped (it is only the picture the studio shows), and everything
-else is copied as it was. The name is the input's, with .tic.
+are not built into it -- and with as little of the console's memory as it
+can:
+
+- Lua is compiled here (with lupa: pip install lupa) into bytecode without
+  its debug information, as the console's Lua reads it (Lua 5.3, 4-byte
+  size_t: to_console() re-writes the PC's). The console then needs neither
+  the parser nor the source: 100 KB and more of memory a large cart. The
+  code chunk keeps the header comments and the tags the engine reads
+  (script, input, saveid); the bytecode goes in chunks of type 31, which
+  TIC-80 itself skips. Without lupa, or with --text, the code stays text.
+- Text code is stored uncompressed (a CHUNK_CODE_ZIP is inflated here) as
+  one chunk ending in a zero byte, which the core reads in place, from the
+  flash, instead of copying it.
+- The deprecated GIF cover is dropped (it is only the picture the studio
+  shows); everything else is copied as it was.
+
+The name is the input's, with .tic.
 
 --info prints what the cart holds instead: its language, the banks it
 uses and its size, and why the console may not run it (a language the core
@@ -35,6 +47,8 @@ CHUNK = dict(DUMMY=0, TILES=1, SPRITES=2, COVER_DEP=3, MAP=4, CODE=5, FLAGS=6, S
              WAVEFORM=10, PALETTE=12, PATTERNS_DEP=13, MUSIC=14, PATTERNS=15, CODE_ZIP=16,
              DEFAULT=17, SCREEN=18, BINARY=19, LANG=20)
 CHUNK_NAME = {v: k for k, v in CHUNK.items()}
+LUA_BYTECODE = 31          # not TIC-80's: the core's (third_party/tic80/src/cart.c)
+PIECE = 65535              # bytes of bytecode a chunk
 BANK_SIZE = 65536
 
 # The project format's sections (src/studio/project.c, BinarySections): tag,
@@ -180,6 +194,100 @@ def from_project(text, ext):
     return chunks, code_b
 
 
+# --------------------------------------------------------------- bytecode
+
+LUA_HEADER = b"\x1bLua\x53\x00\x19\x93\r\n\x1a\n"
+
+
+def lua_bytecode(code):
+    """the cart's Lua compiled with its debug information stripped, in the
+    console's format (Lua 5.3, size_t of 4 bytes), or None without lupa"""
+    try:
+        from lupa import lua53
+    except ImportError:
+        return None
+    rt = lua53.LuaRuntime(encoding=None)
+    compile_ = rt.eval(b"function(src) local f, e = load(src, '=cart') "
+                       b"if not f then return false, e end return string.dump(f, true), false end")
+    bc, err = compile_(code)
+    if not bc:
+        raise CartError(f"the code does not compile: {err.decode('utf-8', 'replace') if err else '?'}")
+    return to_console(bytes(bc))
+
+
+def to_console(bc):
+    """a Lua 5.3 binary chunk re-written with 4-byte size_t (the console's):
+    only the header's sizeof(size_t) and the long strings' lengths change"""
+    if not bc.startswith(LUA_HEADER):
+        raise CartError("not Lua 5.3 bytecode")
+    p = len(LUA_HEADER)
+    sint, ssize, sins, sinteger, snum = bc[p:p + 5]
+    if (sint, sins, sinteger, snum) != (4, 4, 8, 8):
+        raise CartError("Lua bytecode of another build")
+    out = bytearray(bc[:p]) + bytes([sint, 4, sins, sinteger, snum])
+    p += 5
+    out += bc[p:p + 16]                          # LUAC_INT, LUAC_NUM
+    p += 16
+
+    def take(n):
+        nonlocal p
+        b = bc[p:p + n]
+        p += n
+        return b
+
+    def copy(n):
+        out.extend(take(n))
+
+    def int_():
+        b = take(4)
+        out.extend(b)
+        return struct.unpack("<i", b)[0]
+
+    def string():
+        n = take(1)[0]
+        if n == 0xFF:
+            n = struct.unpack("<Q" if ssize == 8 else "<I", take(ssize))[0]
+            if n >= 1 << 32:
+                raise CartError("a string over 4 GB")
+            out.append(0xFF)
+            out.extend(struct.pack("<I", n))
+        else:
+            out.append(n)
+        if n:
+            copy(n - 1)
+
+    def function():
+        string()                                 # source
+        copy(4 + 4 + 3)                          # lines, params, vararg, stack
+        copy(4 * int_())                         # code
+        for _ in range(int_()):                  # constants
+            t = take(1)[0]
+            out.append(t)
+            if t == 1:
+                copy(1)
+            elif t in (3, 19):
+                copy(8)
+            elif t in (4, 20):
+                string()
+            elif t != 0:
+                raise CartError(f"a constant of type {t}")
+        copy(2 * int_())                         # upvalues
+        for _ in range(int_()):                  # nested functions
+            function()
+        copy(4 * int_())                         # lineinfo
+        for _ in range(int_()):                  # local names
+            string()
+            copy(8)
+        for _ in range(int_()):                  # upvalue names
+            string()
+
+    copy(1)                                      # sizeupvalues of the main closure
+    function()
+    if p != len(bc):
+        raise CartError("trailing bytes after the bytecode")
+    return bytes(out)
+
+
 # --------------------------------------------------------------- the cart
 
 def load(path):
@@ -228,20 +336,65 @@ def problems(chunks, code):
     if lang not in CORE_LANGS:
         out.append(f"written in {lang}: the core runs {', '.join(sorted(CORE_LANGS))}")
     if len(code) > BANK_SIZE:
-        out.append(f"{len(code)} bytes of code: over one 64 KB bank (a PRO cart)")
+        out.append(f"{len(code)} bytes of code: over one 64 KB bank (a PRO cart): it fits only compiled (lupa)")
     banks = sorted({b for t, b, p in chunks if b and t not in (CHUNK["LANG"],)})
     if banks:
         out.append(f"data in bank{'s' if len(banks) > 1 else ''} {', '.join(map(str, banks))} (a PRO cart): "
                    "the core keeps bank 0")
     if any(t == CHUNK["BINARY"] for t, b, p in chunks):
         out.append("a WASM binary: the core has no WASM")
+    inp = metatag(code, "input", "--")
+    if inp in (b"mouse", b"keyboard"):
+        out.append(f"played with the {inp.decode()} (-- input: {inp.decode()}): the console has only buttons")
     return lang, out
 
 
-def save(chunks, code, path):
+def metatag(code, tag, comment):
+    """tic_tool_metatag (src/tools.c): the value after the first "-- tag:"
+    (or "tag:") in the code, to its line's end, trimmed"""
+    key = (f"{comment} {tag}:" if comment else f"{tag}:").encode()
+    i = code.find(key)
+    if i < 0:
+        return None
+    start = i + len(key)
+    end = code.find(b"\n", start)
+    if end < 0:
+        return None
+    return code[start:end].strip()[:127]
+
+
+def header_of(code):
+    """the code's first comment lines (title, author...) and every tag the
+    engine reads from the code (script, input, saveid), as the engine would
+    find them in the full code: what stays of the text beside the bytecode"""
+    lines = []
+    for line in code.split(b"\n"):
+        if not line.startswith(b"--"):
+            break
+        lines.append(line)
+    text = b"\n".join(lines) + b"\n"
+    for tag, comment in (("script", "--"), ("input", "--"), ("saveid", None)):
+        v = metatag(code, tag, comment)
+        if v is not None and metatag(text, tag, comment) != v:
+            text += b"-- " + tag.encode() + b": " + v + b"\n"
+    return text
+
+
+def save(chunks, code, path, bytecode=None):
     out = bytearray()
     for ctype, bank, payload in chunks:
         out += write_chunk(ctype, bank, payload)
+    if bytecode:
+        # the header comments as the code, the bytecode in pieces after it
+        pieces = [bytecode[k:k + PIECE] for k in range(0, len(bytecode), PIECE)]
+        if len(pieces) > 8:
+            raise CartError(f"{len(bytecode)} bytes of bytecode: more than 8 chunks")
+        out += write_chunk(CHUNK["CODE"], 0, header_of(code) + b"\0")
+        for k, piece in enumerate(pieces):
+            out += write_chunk(LUA_BYTECODE, k, piece)
+        with open(path, "wb") as f:
+            f.write(out)
+        return len(out)
     if len(code) >= BANK_SIZE:
         raise CartError(f"{len(code)} bytes of code: more than the 64 KB the core reads")
     if code:
@@ -259,10 +412,13 @@ def main():
     ap.add_argument("carts", nargs="+")
     ap.add_argument("--out-dir", help="where the .tic files go")
     ap.add_argument("--info", action="store_true", help="only say what each cart holds")
+    ap.add_argument("--text", action="store_true",
+                    help="keep the Lua code as text instead of compiling it (needs more of the console's memory)")
     a = ap.parse_args()
     if not a.info and not a.out_dir:
         ap.error("--out-dir or --info")
     bad = 0
+    warned_lupa = False
     for path in a.carts:
         try:
             chunks, code = load(path)
@@ -275,8 +431,17 @@ def main():
                 continue
             os.makedirs(a.out_dir, exist_ok=True)
             out = os.path.join(a.out_dir, os.path.splitext(os.path.basename(path))[0] + ".tic")
-            n = save(chunks, code, out)
-            print(f"{out}: {n} B ({lang})")
+            bc = None
+            if lang == "lua" and not a.text:
+                bc = lua_bytecode(code)
+                if bc is None and not warned_lupa:
+                    print("  ! no lupa (pip install lupa): the code stays as text, which needs more of the "
+                          "console's memory", file=sys.stderr)
+                    warned_lupa = True
+                # a cart over 64 KB of code (a PRO cart) still fits as bytecode
+                why = [w for w in why if not (bc and "bytes of code" in w)]
+            n = save(chunks, code, out, bc)
+            print(f"{out}: {n} B ({lang}{', compiled' if bc else ''})")
             for w in why:
                 print(f"  ! {w}")
         except (CartError, OSError, zlib.error, ValueError) as e:

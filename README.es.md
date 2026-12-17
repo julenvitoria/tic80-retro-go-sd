@@ -31,14 +31,20 @@ En el menú de retro-go aparece como la pestaña **TIC-80**.
 
 ## Preparar cartuchos
 
-Los cartuchos vienen como `.tic`, `.png` o proyectos de texto (`.lua`). El
-núcleo lee un `.tic` simple; [`tools/tic_prep.py`](tools/tic_prep.py)
-(Python 3) lo hace a partir de cualquiera de ellos:
+Los cartuchos vienen como `.tic`, `.png` o proyectos de texto (`.lua`);
+tic80.com e itch.io tienen miles, la mayoría gratis. El núcleo lee un `.tic`
+simple; [`tools/tic_prep.py`](tools/tic_prep.py) (Python 3 y `pip install
+lupa`) lo hace a partir de cualquiera de ellos:
 
 ```
 python3 tools/tic_prep.py mijuego.png tetris.lua --out-dir sd/roms/tic80
 python3 tools/tic_prep.py mijuego.tic --info     # qué tiene, y qué no puede ejecutar el núcleo
 ```
+
+Con lupa compila el código Lua en el PC: la consola ya no necesita ni el
+compilador de Lua ni el código fuente, y le quedan 100 KB o más al juego --
+los cartuchos grandes solo caben así. [docs/cartuchos.md](docs/cartuchos.md):
+los 30 cartuchos más jugados de tic80.com, probados.
 
 ## Controles
 
@@ -58,7 +64,9 @@ python3 tools/tic_prep.py mijuego.tic --info     # qué tiene, y qué no puede e
   `/data/tic80/<cartucho>.pmem`. Los save states de retro-go aún no están.
 - **Memoria:** unos 630 KB para el motor (240 KB de ellos) y los datos de Lua
   del cartucho. La mayoría caben; uno que guarde más datos se para con "not
-  enough memory" (le pasa a la demo grande `quest` de TIC-80).
+  enough memory" (le pasa a la demo grande `quest` de TIC-80). De los 30 más
+  jugados de tic80.com van 17 y 6 se quedan sin memoria
+  ([docs/cartuchos.md](docs/cartuchos.md)).
 - No hay: teclado ni ratón, el editor, `fft()`/`vqt()` (leen silencio).
 
 ## Compilar

@@ -4,15 +4,17 @@
     python3 tests/regress.py [--frames N] [--carts DIR] [--heap-cap BYTES]
 
 Every cart in tests/carts (TIC-80's Lua demos) is turned into a .tic by
-tools/tic_prep.py and run by two builds of build/ticrun for N frames
-(default 600): the console's (build/ticrun: a trimmed cart, the depth
-buffer lazy and in floats, the picture a row at a time) and upstream's
-engine as it is (build/full/ticrun, make FULL=1). Each prints a hash of
-every frame; any frame that differs is a failure.
+tools/tic_prep.py twice -- compiled to the console's bytecode (as a card
+gets it) and as text -- and run for N frames (default 600) by the console's
+build, 32-bit as the console is (build/m32/ticrun: the bytecode, a trimmed
+cart, the depth buffer lazy and in floats, the picture a row at a time),
+and by upstream's engine as it is, from the text (build/full/ticrun, make
+FULL=1). Each prints a hash of every frame; any frame that differs is a
+failure. Without lupa the console's build runs the text too.
 
---heap-cap also runs the console's 32-bit build (build/m32/ticrun) with its
-heap capped, as on the console, and reports which carts run out of memory
-there -- a report, not a failure: a cart may simply be too big.
+--heap-cap also runs the console's build with its heap capped, as on the
+console, and reports which carts run out of memory there -- a report, not a
+failure: a cart may simply be too big.
 
 `make test` runs it after building the three. Scratch goes under build/run/
 and is removed afterwards.
@@ -49,17 +51,18 @@ def main():
 
     carts = sorted(os.path.join(a.carts, f) for f in os.listdir(a.carts)
                    if f.endswith((".lua", ".tic", ".png")))
-    subprocess.run([sys.executable, os.path.join(ROOT, "tools", "tic_prep.py"), *carts, "--out-dir", scratch],
-                   check=True, capture_output=True)
-    console = os.path.join(ROOT, "build", "ticrun")
+    text_dir = os.path.join(scratch, "text")
+    prep = os.path.join(ROOT, "tools", "tic_prep.py")
+    subprocess.run([sys.executable, prep, *carts, "--out-dir", scratch], check=True, capture_output=True)
+    subprocess.run([sys.executable, prep, *carts, "--out-dir", text_dir, "--text"], check=True, capture_output=True)
+    console = m32 = os.path.join(ROOT, "build", "m32", "ticrun")
     full = os.path.join(ROOT, "build", "full", "ticrun")
-    m32 = os.path.join(ROOT, "build", "m32", "ticrun")
     bad = 0
     for c in carts:
         name = os.path.splitext(os.path.basename(c))[0]
         tic = os.path.join(scratch, name + ".tic")
         mine, err = run(console, tic, a.frames)
-        theirs, _ = run(full, tic, a.frames)
+        theirs, _ = run(full, os.path.join(text_dir, name + ".tic"), a.frames)
         ok = mine == theirs and mine.count("\n") == a.frames
         line = f"{name:12s} {'same' if ok else 'DIFFERS'}"
         if not ok:

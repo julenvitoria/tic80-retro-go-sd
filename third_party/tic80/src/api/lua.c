@@ -30,6 +30,38 @@
 #include <lualib.h>
 #include <ctype.h>
 
+#if defined(TIC_CART_CODE_EXTERNAL)
+// lua_load's reader over the cart's bytecode pieces (tic.h), in bank order
+typedef struct
+{
+    const tic_code* code;
+    s32 next;
+} BytecodeReader;
+
+static const char* readBytecode(lua_State* L, void* data, size_t* size)
+{
+    BytecodeReader* r = data;
+    (void)L;
+    while(r->next < TIC_BANKS && !r->code->bytecode[r->next])
+        r->next++;
+    if(r->next >= TIC_BANKS)
+    {
+        *size = 0;
+        return NULL;
+    }
+    *size = (size_t)r->code->bytecode_size[r->next];
+    return (const char*)r->code->bytecode[r->next++];
+}
+
+static bool hasBytecode(const tic_code* code)
+{
+    for(s32 i = 0; i < TIC_BANKS; i++)
+        if(code->bytecode[i])
+            return true;
+    return false;
+}
+#endif
+
 static bool initLua(tic_mem* tic, const char* code)
 {
     tic_core* core = (tic_core*)tic;
@@ -46,7 +78,17 @@ static bool initLua(tic_mem* tic, const char* code)
 
         lua_settop(vm, 0);
 
-        if(luaL_loadstring(vm, code) != LUA_OK || lua_pcall(vm, 0, LUA_MULTRET, 0) != LUA_OK)
+#if defined(TIC_CART_CODE_EXTERNAL)
+        // the code compiled on the PC, when the cart carries it (tic.h)
+        const tic_code* cc = &tic->cart.code;
+        BytecodeReader reader = {cc, 0};
+        s32 loaded = code == cc->data && hasBytecode(cc)
+            ? lua_load(vm, readBytecode, &reader, "=cart", "b")
+            : luaL_loadstring(vm, code);
+#else
+        s32 loaded = luaL_loadstring(vm, code);
+#endif
+        if(loaded != LUA_OK || lua_pcall(vm, 0, LUA_MULTRET, 0) != LUA_OK)
         {
             core->data->error(core->data->data, lua_tostring(vm, -1));
             return false;

@@ -1,8 +1,81 @@
+diff --git a/third_party/tic80/src/api/lua.c b/third_party/tic80/src/api/lua.c
+index 6d48a72..867789a 100644
+--- a/third_party/tic80/src/api/lua.c
++++ b/third_party/tic80/src/api/lua.c
+@@ -30,6 +30,38 @@
+ #include <lualib.h>
+ #include <ctype.h>
+ 
++#if defined(TIC_CART_CODE_EXTERNAL)
++// lua_load's reader over the cart's bytecode pieces (tic.h), in bank order
++typedef struct
++{
++    const tic_code* code;
++    s32 next;
++} BytecodeReader;
++
++static const char* readBytecode(lua_State* L, void* data, size_t* size)
++{
++    BytecodeReader* r = data;
++    (void)L;
++    while(r->next < TIC_BANKS && !r->code->bytecode[r->next])
++        r->next++;
++    if(r->next >= TIC_BANKS)
++    {
++        *size = 0;
++        return NULL;
++    }
++    *size = (size_t)r->code->bytecode_size[r->next];
++    return (const char*)r->code->bytecode[r->next++];
++}
++
++static bool hasBytecode(const tic_code* code)
++{
++    for(s32 i = 0; i < TIC_BANKS; i++)
++        if(code->bytecode[i])
++            return true;
++    return false;
++}
++#endif
++
+ static bool initLua(tic_mem* tic, const char* code)
+ {
+     tic_core* core = (tic_core*)tic;
+@@ -46,7 +78,17 @@ static bool initLua(tic_mem* tic, const char* code)
+ 
+         lua_settop(vm, 0);
+ 
+-        if(luaL_loadstring(vm, code) != LUA_OK || lua_pcall(vm, 0, LUA_MULTRET, 0) != LUA_OK)
++#if defined(TIC_CART_CODE_EXTERNAL)
++        // the code compiled on the PC, when the cart carries it (tic.h)
++        const tic_code* cc = &tic->cart.code;
++        BytecodeReader reader = {cc, 0};
++        s32 loaded = code == cc->data && hasBytecode(cc)
++            ? lua_load(vm, readBytecode, &reader, "=cart", "b")
++            : luaL_loadstring(vm, code);
++#else
++        s32 loaded = luaL_loadstring(vm, code);
++#endif
++        if(loaded != LUA_OK || lua_pcall(vm, 0, LUA_MULTRET, 0) != LUA_OK)
+         {
+             core->data->error(core->data->data, lua_tostring(vm, -1));
+             return false;
 diff --git a/third_party/tic80/src/cart.c b/third_party/tic80/src/cart.c
-index 6c28086..4654924 100644
+index 6c28086..384358c 100644
 --- a/third_party/tic80/src/cart.c
 +++ b/third_party/tic80/src/cart.c
-@@ -120,7 +120,13 @@ tic_cartridge* loadPngCart(png_buffer buffer)
+@@ -59,6 +59,10 @@ typedef enum
+     CHUNK_LANG,         // 20
+ } ChunkType;
+ 
++// Not TIC-80's: Lua bytecode compiled by tools/tic_prep.py for a build with
++// TIC_CART_CODE_EXTERNAL (tic.h); other builds skip it as an unknown chunk.
++#define CHUNK_LUA_BYTECODE 31
++
+ typedef struct
+ {
+ #if RETRO_IS_BIG_ENDIAN
+@@ -120,7 +124,13 @@ tic_cartridge* loadPngCart(png_buffer buffer)
  
  void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
  {
@@ -16,7 +89,7 @@ index 6c28086..4654924 100644
  
      if(size < (s32)sizeof(Chunk))
          return;
-@@ -159,6 +165,12 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+@@ -159,6 +169,12 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
              const Chunk* chunk = (Chunk*)ptr;
              ptr += sizeof(Chunk);
  
@@ -29,10 +102,20 @@ index 6c28086..4654924 100644
              switch(chunk->type)
              {
                  case CHUNK_PALETTE:
-@@ -206,6 +218,14 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+@@ -206,6 +222,24 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
              const Chunk* chunk = (Chunk*)ptr;
              ptr += sizeof(Chunk);
  
++#if defined(TIC_CART_CODE_EXTERNAL)
++            // Lua bytecode (tic.h): its pieces in place, numbered by the bank
++            if(chunk->type == CHUNK_LUA_BYTECODE)
++            {
++                cart->code.bytecode[chunk->bank] = ptr;
++                cart->code.bytecode_size[chunk->bank] = MIN(chunkSize(chunk), (s32)(end - ptr));
++                ptr += chunkSize(chunk);
++                continue;
++            }
++#endif
 +            // a bank the build does not keep: its data is skipped (code and
 +            // the binary are not banked in memory, only in the file)
 +            if(chunk->bank >= TIC_CART_BANKS && chunk->type != CHUNK_CODE && chunk->type != CHUNK_BINARY)
@@ -44,7 +127,7 @@ index 6c28086..4654924 100644
              switch(chunk->type)
              {
                  case CHUNK_TILES: LOAD_CHUNK(cart->banks[chunk->bank].tiles); break;
-@@ -225,9 +245,9 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+@@ -225,9 +259,9 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
                  case CHUNK_CODE:
                      code[chunk->bank] = (struct CodeChunk){MIN(chunkSize(chunk), (s32)(end - ptr)), (char*)ptr};
                      break;
@@ -56,7 +139,7 @@ index 6c28086..4654924 100644
                      break;
                  case CHUNK_COVER_DEP:
                  {
-@@ -277,23 +297,61 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+@@ -277,23 +311,61 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
              RFOR(const struct BinaryChunk*, chunk, binary)
              if(chunk->size)
              {
@@ -124,7 +207,7 @@ index 6c28086..4654924 100644
      }
      // if we have allocated the buffer from a PNG chunk
      if(chunk_cart)
-@@ -350,7 +408,7 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
+@@ -350,7 +422,7 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
      memcpy(&defaultWaveforms, Waveforms, sizeof Waveforms);
      memcpy(&defaultPalettes, Sweetie16, sizeof Sweetie16);
  
@@ -133,7 +216,7 @@ index 6c28086..4654924 100644
      {
          if(memcmp(&cart->banks[i].sfx.waveforms, &defaultWaveforms, sizeof defaultWaveforms) == 0 && memcmp(&cart->banks[i].palette, &defaultPalettes, sizeof defaultPalettes) == 0)
          {
-@@ -389,8 +447,12 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
+@@ -389,8 +461,12 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
      // The code is a string, but a cart can fill the buffer it lives in, and
      // strlen would then read on into the bank behind it: memchr stops at the
      // buffer's own end, and the chunk lengths come from what it found.
@@ -375,7 +458,7 @@ index 0f8a295..cb74a71 100644
          drawTtriDepth(tic, t, &texData, src);
      }
 diff --git a/third_party/tic80/src/tic.h b/third_party/tic80/src/tic.h
-index 7ba37a1..c40f9dc 100644
+index 7ba37a1..221a2e2 100644
 --- a/third_party/tic80/src/tic.h
 +++ b/third_party/tic80/src/tic.h
 @@ -102,6 +102,20 @@
@@ -399,7 +482,7 @@ index 7ba37a1..c40f9dc 100644
  #define TIC_BUTTONS  8
  #define TIC_GAMEPADS (sizeof(tic80_gamepads) / sizeof(tic80_gamepad))
  
-@@ -444,14 +458,26 @@ typedef struct
+@@ -444,14 +458,34 @@ typedef struct
      u8 data[TIC_SPRITESIZE * TIC_SPRITESIZE * TIC_PALETTE_BPP / BITS_IN_BYTE];
  } tic_tile;
  
@@ -408,17 +491,25 @@ index 7ba37a1..c40f9dc 100644
 +// mapped in memory while they run (the console's flash) saves the code's
 +// size in RAM. tic_cart_load points at the cart's code chunk when it is a
 +// single one that ends with its string's end, and copies it otherwise.
++typedef struct
++{
++    const char* data;
++    char* owned; // a copy tic_cart_load made, freed by the next load
++    // Lua bytecode, when the cart carries it (tools/tic_prep.py): the code
++    // compiled on the PC with its debug information stripped, in chunks of
++    // type 31 numbered by their bank, read in place one after the other. Then
++    // data holds only the cart's header comments (its script, its saveid, its
++    // input), and the script runs from the bytecode, which needs neither the
++    // parser nor the source in memory.
++    const u8* bytecode[TIC_BANKS];
++    s32 bytecode_size[TIC_BANKS];
++} tic_code;
++#else
  typedef struct
  {
 -    char data[TIC_CODE_SIZE];
-+    const char* data;
-+    char* owned; // a copy tic_cart_load made, freed by the next load
- } tic_code;
-+#else
-+typedef struct
-+{
 +    char data[TIC_CART_CODE_SIZE];
-+} tic_code;
+ } tic_code;
 +#endif
  
  typedef struct
@@ -428,7 +519,7 @@ index 7ba37a1..c40f9dc 100644
      u32 size;
  } tic_binary;
  
-@@ -512,7 +538,7 @@ typedef struct
+@@ -512,7 +546,7 @@ typedef struct
      union
      {
          tic_bank bank0;

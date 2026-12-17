@@ -84,6 +84,7 @@ $(BUILD)/printf_test: tests/printf_test.c src/tic_printf.c src/glue.h
 # The tests: tic_printf.c against glibc, then every demo cart frame by frame
 # against upstream's engine (tests/regress.py), and under the console's heap
 test:
+	@python3 -c "import lupa.lua53" 2>/dev/null || echo "note: no lupa (pip install lupa): the carts are tested as text, not as the console's bytecode"
 	$(MAKE) printf-test
 	$(MAKE) BUILD=build
 	$(MAKE) FULL=1 BUILD=build/full
@@ -91,3 +92,12 @@ test:
 	python3 tests/regress.py --heap-cap 625000
 
 .PHONY: test
+
+# host/luac.c: Lua source to the console's stripped bytecode (built 32-bit:
+# make M32=1 BUILD=build/m32 luac); tools/tic_prep.py --bytecode runs it
+LUAC_OBJ := $(patsubst %.c,$(BUILD)/obj/%.o,$(LUA_SRC) host/luac.c src/glue.c src/tic_printf.c)
+luac: $(BUILD)/luac
+$(BUILD)/luac: $(LUAC_OBJ)
+	$(CC) $(ARCH) $(LUAC_OBJ) -o $@ -lm
+
+.PHONY: luac

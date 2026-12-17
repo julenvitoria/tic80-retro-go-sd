@@ -59,6 +59,10 @@ typedef enum
     CHUNK_LANG,         // 20
 } ChunkType;
 
+// Not TIC-80's: Lua bytecode compiled by tools/tic_prep.py for a build with
+// TIC_CART_CODE_EXTERNAL (tic.h); other builds skip it as an unknown chunk.
+#define CHUNK_LUA_BYTECODE 31
+
 typedef struct
 {
 #if RETRO_IS_BIG_ENDIAN
@@ -218,6 +222,16 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
             const Chunk* chunk = (Chunk*)ptr;
             ptr += sizeof(Chunk);
 
+#if defined(TIC_CART_CODE_EXTERNAL)
+            // Lua bytecode (tic.h): its pieces in place, numbered by the bank
+            if(chunk->type == CHUNK_LUA_BYTECODE)
+            {
+                cart->code.bytecode[chunk->bank] = ptr;
+                cart->code.bytecode_size[chunk->bank] = MIN(chunkSize(chunk), (s32)(end - ptr));
+                ptr += chunkSize(chunk);
+                continue;
+            }
+#endif
             // a bank the build does not keep: its data is skipped (code and
             // the binary are not banked in memory, only in the file)
             if(chunk->bank >= TIC_CART_BANKS && chunk->type != CHUNK_CODE && chunk->type != CHUNK_BINARY)

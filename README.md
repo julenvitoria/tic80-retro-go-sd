@@ -30,14 +30,20 @@ In the launcher it is the **TIC-80** tab.
 
 ## Preparing carts
 
-Carts come as `.tic`, `.png` or text projects (`.lua`). The core reads a
-plain `.tic`; [`tools/tic_prep.py`](tools/tic_prep.py) (Python 3) makes one
-from any of them:
+Carts come as `.tic`, `.png` or text projects (`.lua`); tic80.com and
+itch.io have thousands, most of them free. The core reads a plain `.tic`;
+[`tools/tic_prep.py`](tools/tic_prep.py) (Python 3 and `pip install lupa`)
+makes one from any of them:
 
 ```
 python3 tools/tic_prep.py mygame.png tetris.lua --out-dir sd/roms/tic80
 python3 tools/tic_prep.py mygame.tic --info     # what it holds, and what the core cannot run
 ```
+
+With lupa it compiles the Lua code on the PC: the console then needs
+neither Lua's parser nor the source, which leaves 100 KB and more to the
+game -- large carts fit only so. [docs/carts.md](docs/carts.md): the 30
+most played carts of tic80.com, tried.
 
 ## Controls
 
@@ -57,7 +63,8 @@ python3 tools/tic_prep.py mygame.tic --info     # what it holds, and what the co
   `/data/tic80/<cart>.pmem`. retro-go's save states are not supported yet.
 - **Memory:** about 630 KB for the engine (240 KB of it) and the cart's Lua
   data. Most carts fit; one that keeps more data stops with "not enough
-  memory" (TIC-80's big `quest` demo does).
+  memory" (TIC-80's big `quest` demo does). Of tic80.com's 30 most played,
+  17 run and 6 run out of memory ([docs/carts.md](docs/carts.md)).
 - Not available: keyboard and mouse, the studio, `fft()`/`vqt()` (they read
   silence).
 

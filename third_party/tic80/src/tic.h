@@ -467,6 +467,14 @@ typedef struct
 {
     const char* data;
     char* owned; // a copy tic_cart_load made, freed by the next load
+    // Lua bytecode, when the cart carries it (tools/tic_prep.py): the code
+    // compiled on the PC with its debug information stripped, in chunks of
+    // type 31 numbered by their bank, read in place one after the other. Then
+    // data holds only the cart's header comments (its script, its saveid, its
+    // input), and the script runs from the bytecode, which needs neither the
+    // parser nor the source in memory.
+    const u8* bytecode[TIC_BANKS];
+    s32 bytecode_size[TIC_BANKS];
 } tic_code;
 #else
 typedef struct
