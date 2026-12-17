@@ -219,7 +219,11 @@ typedef struct
     struct
     {
         tic_core_state_data state;
+#if !defined(TIC_CORE_NO_PAUSE_RAM)
+        // the studio's pause keeps the RAM; a build without the studio
+        // need not (TIC_CORE_NO_PAUSE_RAM): pause then keeps the RAM as it is
         tic_ram ram;
+#endif
         u8 input;
 
         struct
@@ -241,6 +245,11 @@ typedef struct
     } api;
 
 } tic_core;
+
+#if defined(TIC_BLIT_ROWS)
+// the port's: each composed row of the picture (core.c, tic_core_blit_ex)
+extern void (*tic_blit_row_hook)(s32 row, const u32* pixels);
+#endif
 
 void tic_core_tick_io(tic_mem* memory);
 void tic_core_set_keyboard_state(tic_mem* memory, const bool* keys);

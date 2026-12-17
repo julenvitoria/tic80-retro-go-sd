@@ -102,6 +102,20 @@
 #define TIC_BINARY_BANKS 4
 #define TIC_BINARY_SIZE  (TIC_BINARY_BANKS * TIC_BANK_SIZE) // 4 * 64k = 256K
 
+// How much of a cart the build keeps in memory: all of it by default. A port
+// with little RAM keeps fewer banks, less code and no WASM binary; the file
+// format (TIC_BANK_BITS) is the same, and what does not fit is skipped as
+// the cart loads.
+#ifndef TIC_CART_BANKS
+#define TIC_CART_BANKS TIC_BANKS
+#endif
+#ifndef TIC_CART_CODE_SIZE
+#define TIC_CART_CODE_SIZE TIC_CODE_SIZE
+#endif
+#ifndef TIC_CART_BINARY_SIZE
+#define TIC_CART_BINARY_SIZE TIC_BINARY_SIZE
+#endif
+
 #define TIC_BUTTONS  8
 #define TIC_GAMEPADS (sizeof(tic80_gamepads) / sizeof(tic80_gamepad))
 
@@ -446,12 +460,12 @@ typedef struct
 
 typedef struct
 {
-    char data[TIC_CODE_SIZE];
+    char data[TIC_CART_CODE_SIZE];
 } tic_code;
 
 typedef struct
 {
-    char data[TIC_BINARY_SIZE];
+    char data[TIC_CART_BINARY_SIZE];
     u32 size;
 } tic_binary;
 
@@ -512,7 +526,7 @@ typedef struct
     union
     {
         tic_bank bank0;
-        tic_bank banks[TIC_BANKS];
+        tic_bank banks[TIC_CART_BANKS];
     };
 
     tic_code code;

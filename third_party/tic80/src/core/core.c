@@ -238,6 +238,10 @@ void tic_api_sync(tic_mem* tic, u32 mask, s32 bank, bool toCart)
 
     assert(bank >= 0 && bank < TIC_BANKS);
 
+    // a bank the build does not keep: nothing to sync with
+    if(bank >= TIC_CART_BANKS)
+        return;
+
     for(s32 i = 0; i < Count; i++)
     {
         u32 sectionMask = Sections[i].mask;
@@ -574,7 +578,9 @@ void tic_core_pause(tic_mem* memory)
     tic_core* core = (tic_core*)memory;
 
     memcpy(&core->pause.state, &core->state, sizeof(tic_core_state_data));
+#if !defined(TIC_CORE_NO_PAUSE_RAM)
     memcpy(&core->pause.ram, memory->ram, sizeof(tic_ram));
+#endif
     core->pause.input = memory->input.data;
 
     if(core->data)
@@ -591,7 +597,9 @@ void tic_core_resume(tic_mem* memory)
     if(core->data)
     {
         memcpy(&core->state, &core->pause.state, sizeof(tic_core_state_data));
+#if !defined(TIC_CORE_NO_PAUSE_RAM)
         memcpy(memory->ram, &core->pause.ram, sizeof(tic_ram));
+#endif
         core->data->start = core->pause.time.start + core->data->counter(core->data->data) - core->pause.time.paused;
         memory->input.data = core->pause.input;
     }
@@ -1011,6 +1019,19 @@ static inline void blitRowOffset(const tic_vram* v0, const tic_vram* v1, const t
 static inline void scanline(tic_mem* memory, s32 row, void* data);
 static inline void border(tic_mem* memory, s32 row, void* data);
 
+#if defined(TIC_BLIT_ROWS)
+// A port without the memory for the whole picture (256x144 at 4 bytes a
+// pixel) composes it a row at a time into product.screen, one row long, and
+// takes each row as it is done: the row's number (0 to TIC80_FULLHEIGHT - 1,
+// the border's rows included) and its pixels.
+void (*tic_blit_row_hook)(s32 row, const u32* pixels);
+#define ROW_DONE(ROW, PTR) (tic_blit_row_hook(ROW, tic->product.screen), (PTR) = tic->product.screen)
+#define ROW_STEP 0
+#else
+#define ROW_DONE(ROW, PTR) ((void)0)
+#define ROW_STEP TIC80_FULLWIDTH
+#endif
+
 void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
 {
     tic_core* core = (tic_core*)tic;
@@ -1056,8 +1077,11 @@ void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
 
 #define UPDBDR() updbdr(tic, row, rowPtr, clb, &pal0, &pal1, &src0, &src1)
 
-    for(; row != TIC80_MARGIN_TOP; ++row, rowPtr += TIC80_FULLWIDTH)
+    for(; row != TIC80_MARGIN_TOP; ++row, rowPtr += ROW_STEP)
+    {
         if(UPDBDR()) pairs0 = pairs1 = NULL;
+        ROW_DONE(row, rowPtr);
+    }
 
     for(; row != TIC80_FULLHEIGHT - TIC80_MARGIN_BOTTOM; ++row)
     {
@@ -1074,10 +1098,16 @@ void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
             blitRowOffset(v0, v1, &pal0, &pal1, rowPtr, row, pairs0, pairs1);
 
         rowPtr += TIC80_WIDTH + TIC80_MARGIN_RIGHT;
+#if defined(TIC_BLIT_ROWS)
+        ROW_DONE(row, rowPtr);
+#endif
     }
 
-    for(; row != TIC80_FULLHEIGHT; ++row, rowPtr += TIC80_FULLWIDTH)
+    for(; row != TIC80_FULLHEIGHT; ++row, rowPtr += ROW_STEP)
+    {
         if(UPDBDR()) pairs0 = pairs1 = NULL;
+        ROW_DONE(row, rowPtr);
+    }
 
 #undef UPDBDR
 }
@@ -1145,7 +1175,12 @@ tic_mem* tic_core_create(s32 samplerate, tic80_pixel_color_format format)
     // Additionally, allocate TIC80_FULLHEIGHT + 1 lines to minimize glitches in linear scaling mode.
     product->screen = linearAlloc(TIC80_FULLWIDTH * (TIC80_FULLHEIGHT + 1) * sizeof(u32));
 #else
+#if defined(TIC_BLIT_ROWS)
+    // one row, handed to tic_blit_row_hook as it is composed
+    product->screen = malloc(TIC80_FULLWIDTH * sizeof product->screen[0]);
+#else
     product->screen = malloc(TIC80_FULLWIDTH * TIC80_FULLHEIGHT * sizeof product->screen[0]);
+#endif
 #endif
     product->samples.count = samplerate * TIC80_SAMPLE_CHANNELS / TIC80_FRAMERATE;
     product->samples.buffer = malloc(product->samples.count * TIC80_SAMPLESIZE);

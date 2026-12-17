@@ -1052,7 +1052,22 @@ void tic_api_rect(tic_mem* memory, s32 x, s32 y, s32 width, s32 height, u32 colo
         drawRect(core, x, y, width, height, c1);
 }
 
-static double ZBuffer[TIC80_WIDTH * TIC80_HEIGHT];
+// A port with little RAM may keep the depths as floats (TIC_ZBUFFER_FLOAT):
+// half the memory, and depth tests that only part ways where two depths
+// agree to 7 digits.
+#if defined(TIC_ZBUFFER_FLOAT)
+typedef float zdepth;
+#else
+typedef double zdepth;
+#endif
+#define ZBUFFER_BYTES (sizeof(zdepth) * TIC80_WIDTH * TIC80_HEIGHT)
+#if defined(TIC_LAZY_ZBUFFER)
+// Allocated the first time ttri() draws with depth: 261 KB most carts never
+// use, which a port with little RAM cannot keep for them all the time.
+static zdepth* ZBuffer;
+#else
+static zdepth ZBuffer[TIC80_WIDTH * TIC80_HEIGHT];
+#endif
 // Set once ttri() with depth may have written to ZBuffer. While it is false, ZBuffer is all
 // zeros and cls() does not need to clear its 261 KB again.
 static bool ZBufferDirty = false;
@@ -1072,7 +1087,7 @@ void tic_api_cls(tic_mem* tic, u8 color)
 
         if(ZBufferDirty)
         {
-            ZEROMEM(ZBuffer);
+            memset(ZBuffer, 0, ZBUFFER_BYTES);
             ZBufferDirty = false;
         }
     }
@@ -1087,7 +1102,7 @@ void tic_api_cls(tic_mem* tic, u8 color)
                 drawHLine(core, x, y, width, color);
 
                 if(ZBufferDirty)
-                    memset(&ZBuffer[y * TIC80_WIDTH + x], 0, sizeof(double) * (size_t)width);
+                    memset(&ZBuffer[y * TIC80_WIDTH + x], 0, sizeof(zdepth) * (size_t)width);
             }
     }
 }
@@ -2090,7 +2105,7 @@ static inline bool shaderStart(const ShaderAttr* a, Vec3* vars, s32 pixel)
             vars->z += a->w.d[i] * t->d.z;
         }
 
-        if(ZBuffer[pixel] < vars->z)
+        if(ZBuffer[pixel] < (zdepth)vars->z)
             ;
         else
             return false;
@@ -2114,7 +2129,7 @@ static inline tic_color shaderEnd(const ShaderAttr* a, const Vec3* vars, s32 pix
     TexData* data = a->data;
 
     if(data->depth && color != TRANSPARENT_COLOR)
-        ZBuffer[pixel] = vars->z;
+        ZBuffer[pixel] = (zdepth)vars->z;
 
     return color;
 }
@@ -2738,6 +2753,10 @@ void tic_api_ttri(tic_mem* tic,
 
     if(depth)
     {
+#if defined(TIC_LAZY_ZBUFFER)
+        if(!ZBuffer && !(ZBuffer = calloc(1, ZBUFFER_BYTES)))
+            return; // no memory for it: the triangle is not drawn
+#endif
         ZBufferDirty = true;
         drawTtriDepth(tic, t, &texData, src);
     }

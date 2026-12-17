@@ -19,15 +19,32 @@ What is copied, and what is not:
 - third_party/lua: Lua 5.3 as TIC-80 pins it, without the stand-alone
   interpreter, compiler and test files.
 - third_party/blip-buf: the band-limited sound buffer the sound chip uses.
+- tests/carts: TIC-80's own Lua demos (MIT, as the engine), the carts
+  `make test` runs; tools/tic_prep.py reads them as they are (text projects).
 
 Two files the upstream CMake build generates are written here instead:
 runtime_versions.h (only Lua's) and the demo carts lua.c embeds
 (build/assets/*.tic.dat) -- one zero byte each, so the core carries no demo
 carts in its RAM.
 
-third_party/UPSTREAM records the commits copied. The copied files are not
-edited: anything the console needs changed is done from the build (defines)
-or from src/.
+third_party/UPSTREAM records the commits copied. Then patches/*.patch are
+applied, in name order: what the console needs changed in the engine, each
+change behind a define that is off by default, so that a build without the
+defines (make FULL=1) is upstream's engine -- the reference the console's
+build is checked against frame by frame. patches/tic80-console.patch:
+
+- TIC_CART_BANKS / TIC_CART_CODE_SIZE / TIC_CART_BINARY_SIZE: how much of
+  a cart is kept in memory (upstream: 8 banks, 512 KB of code, 256 KB of
+  WASM -- 1.4 MB); chunks of banks not kept are skipped as the cart loads,
+  sync() with such a bank does nothing.
+- TIC_CORE_NO_PAUSE_RAM: no second copy of the RAM for the studio's pause.
+- TIC_LAZY_ZBUFFER / TIC_ZBUFFER_FLOAT: ttri()'s depth buffer (261 KB of
+  doubles) allocated when a cart first draws with depth, and in floats.
+- TIC_BLIT_ROWS: the picture composed a row at a time, each row handed to
+  tic_blit_row_hook, instead of a 256x144 ARGB buffer (147 KB).
+
+To change one: edit third_party/, then write the patch again from the
+pristine copy (git diff <the vendoring commit> -- third_party).
 """
 import argparse
 import os
@@ -102,9 +119,25 @@ def main():
         if f.endswith((".c", ".h")) and f not in LUA_SKIP:
             copy(os.path.join(lua_src, f), os.path.join(l, f))
 
+    tc = os.path.join(dest, "..", "tests", "carts")
+    shutil.rmtree(tc, ignore_errors=True)
+    os.makedirs(tc)
+    demos = os.path.join(src, "demos")
+    for f in sorted(os.listdir(demos)):
+        if f.endswith(".lua"):
+            copy(os.path.join(demos, f), os.path.join(tc, f))
+    copy(os.path.join(src, "LICENSE"), os.path.join(tc, "LICENSE"))
+
     b = os.path.join(dest, "blip-buf")
     for f in BLIP:
         copy(os.path.join(src, "vendor", "blip-buf", f), os.path.join(b, f))
+
+    root = os.path.abspath(os.path.join(dest, ".."))
+    pdir = os.path.join(root, "patches")
+    for p in sorted(os.listdir(pdir)) if os.path.isdir(pdir) else []:
+        if p.endswith(".patch"):
+            subprocess.check_call(["patch", "-p1", "-s", "-d", root, "-i", os.path.join(pdir, p)])
+            print(f"applied {p}")
 
     with open(os.path.join(dest, "UPSTREAM"), "w") as f:
         f.write("# written by tools/vendor_tic80.py\n")

@@ -1,0 +1,345 @@
+diff --git a/third_party/tic80/src/cart.c b/third_party/tic80/src/cart.c
+index 6c28086..c9ec684 100644
+--- a/third_party/tic80/src/cart.c
++++ b/third_party/tic80/src/cart.c
+@@ -159,6 +159,12 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+             const Chunk* chunk = (Chunk*)ptr;
+             ptr += sizeof(Chunk);
+ 
++            if(chunk->bank >= TIC_CART_BANKS)
++            {
++                ptr += chunkSize(chunk);
++                continue;
++            }
++
+             switch(chunk->type)
+             {
+                 case CHUNK_PALETTE:
+@@ -206,6 +212,14 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+             const Chunk* chunk = (Chunk*)ptr;
+             ptr += sizeof(Chunk);
+ 
++            // a bank the build does not keep: its data is skipped (code and
++            // the binary are not banked in memory, only in the file)
++            if(chunk->bank >= TIC_CART_BANKS && chunk->type != CHUNK_CODE && chunk->type != CHUNK_BINARY)
++            {
++                ptr += chunkSize(chunk);
++                continue;
++            }
++
+             switch(chunk->type)
+             {
+                 case CHUNK_TILES: LOAD_CHUNK(cart->banks[chunk->bank].tiles); break;
+@@ -227,7 +241,7 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+                     break;
+ #if defined(BUILD_DEPRECATED)
+                 case CHUNK_CODE_ZIP:
+-                    tic_tool_unzip(cart->code.data, TIC_CODE_SIZE, ptr, MIN((s32)retro_le_to_cpu16(chunk->size), (s32)(end - ptr)));
++                    tic_tool_unzip(cart->code.data, sizeof(cart->code.data) - 1, ptr, MIN((s32)retro_le_to_cpu16(chunk->size), (s32)(end - ptr)));
+                     break;
+                 case CHUNK_COVER_DEP:
+                 {
+@@ -277,9 +291,10 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+             RFOR(const struct BinaryChunk*, chunk, binary)
+             if(chunk->size)
+             {
+-                memcpy(dst, chunk->data, chunk->size);
+-                dst += chunk->size;
+-                total_size += chunk->size;
++                s32 n = MIN(chunk->size, (s32)(sizeof(cart->binary.data) - total_size));
++                memcpy(dst, chunk->data, n);
++                dst += n;
++                total_size += n;
+             }
+             cart->binary.size = total_size;
+         }
+@@ -287,11 +302,14 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
+         if(!*cart->code.data)
+         {
+             char* dst = cart->code.data;
++            s32 left = sizeof(cart->code.data) - 1; // the string's end stays
+             RFOR(const struct CodeChunk*, chunk, code)
+-            if(chunk->data)
++            if(chunk->data && left > 0)
+             {
+-                memcpy(dst, chunk->data, chunk->size);
+-                dst += chunk->size;
++                s32 n = MIN(chunk->size, left);
++                memcpy(dst, chunk->data, n);
++                dst += n;
++                left -= n;
+             }
+         }
+     }
+@@ -350,7 +368,7 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
+     memcpy(&defaultWaveforms, Waveforms, sizeof Waveforms);
+     memcpy(&defaultPalettes, Sweetie16, sizeof Sweetie16);
+ 
+-    for(s32 i = 0; i < TIC_BANKS; i++)
++    for(s32 i = 0; i < TIC_CART_BANKS; i++)
+     {
+         if(memcmp(&cart->banks[i].sfx.waveforms, &defaultWaveforms, sizeof defaultWaveforms) == 0 && memcmp(&cart->banks[i].palette, &defaultPalettes, sizeof defaultPalettes) == 0)
+         {
+@@ -389,8 +407,8 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
+     // The code is a string, but a cart can fill the buffer it lives in, and
+     // strlen would then read on into the bank behind it: memchr stops at the
+     // buffer's own end, and the chunk lengths come from what it found.
+-    const char* terminator = memchr(cart->code.data, 0, TIC_CODE_SIZE);
+-    const s32 codeSize = terminator ? (s32)(terminator - cart->code.data) : TIC_CODE_SIZE;
++    const char* terminator = memchr(cart->code.data, 0, sizeof(cart->code.data));
++    const s32 codeSize = terminator ? (s32)(terminator - cart->code.data) : (s32)sizeof(cart->code.data);
+ 
+     ptr = cart->code.data;
+     s32 codeLeft = codeSize;
+diff --git a/third_party/tic80/src/core/core.c b/third_party/tic80/src/core/core.c
+index 8c89ce9..c4f56a0 100644
+--- a/third_party/tic80/src/core/core.c
++++ b/third_party/tic80/src/core/core.c
+@@ -238,6 +238,10 @@ void tic_api_sync(tic_mem* tic, u32 mask, s32 bank, bool toCart)
+ 
+     assert(bank >= 0 && bank < TIC_BANKS);
+ 
++    // a bank the build does not keep: nothing to sync with
++    if(bank >= TIC_CART_BANKS)
++        return;
++
+     for(s32 i = 0; i < Count; i++)
+     {
+         u32 sectionMask = Sections[i].mask;
+@@ -574,7 +578,9 @@ void tic_core_pause(tic_mem* memory)
+     tic_core* core = (tic_core*)memory;
+ 
+     memcpy(&core->pause.state, &core->state, sizeof(tic_core_state_data));
++#if !defined(TIC_CORE_NO_PAUSE_RAM)
+     memcpy(&core->pause.ram, memory->ram, sizeof(tic_ram));
++#endif
+     core->pause.input = memory->input.data;
+ 
+     if(core->data)
+@@ -591,7 +597,9 @@ void tic_core_resume(tic_mem* memory)
+     if(core->data)
+     {
+         memcpy(&core->state, &core->pause.state, sizeof(tic_core_state_data));
++#if !defined(TIC_CORE_NO_PAUSE_RAM)
+         memcpy(memory->ram, &core->pause.ram, sizeof(tic_ram));
++#endif
+         core->data->start = core->pause.time.start + core->data->counter(core->data->data) - core->pause.time.paused;
+         memory->input.data = core->pause.input;
+     }
+@@ -1011,6 +1019,19 @@ static inline void blitRowOffset(const tic_vram* v0, const tic_vram* v1, const t
+ static inline void scanline(tic_mem* memory, s32 row, void* data);
+ static inline void border(tic_mem* memory, s32 row, void* data);
+ 
++#if defined(TIC_BLIT_ROWS)
++// A port without the memory for the whole picture (256x144 at 4 bytes a
++// pixel) composes it a row at a time into product.screen, one row long, and
++// takes each row as it is done: the row's number (0 to TIC80_FULLHEIGHT - 1,
++// the border's rows included) and its pixels.
++void (*tic_blit_row_hook)(s32 row, const u32* pixels);
++#define ROW_DONE(ROW, PTR) (tic_blit_row_hook(ROW, tic->product.screen), (PTR) = tic->product.screen)
++#define ROW_STEP 0
++#else
++#define ROW_DONE(ROW, PTR) ((void)0)
++#define ROW_STEP TIC80_FULLWIDTH
++#endif
++
+ void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
+ {
+     tic_core* core = (tic_core*)tic;
+@@ -1056,8 +1077,11 @@ void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
+ 
+ #define UPDBDR() updbdr(tic, row, rowPtr, clb, &pal0, &pal1, &src0, &src1)
+ 
+-    for(; row != TIC80_MARGIN_TOP; ++row, rowPtr += TIC80_FULLWIDTH)
++    for(; row != TIC80_MARGIN_TOP; ++row, rowPtr += ROW_STEP)
++    {
+         if(UPDBDR()) pairs0 = pairs1 = NULL;
++        ROW_DONE(row, rowPtr);
++    }
+ 
+     for(; row != TIC80_FULLHEIGHT - TIC80_MARGIN_BOTTOM; ++row)
+     {
+@@ -1074,10 +1098,16 @@ void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
+             blitRowOffset(v0, v1, &pal0, &pal1, rowPtr, row, pairs0, pairs1);
+ 
+         rowPtr += TIC80_WIDTH + TIC80_MARGIN_RIGHT;
++#if defined(TIC_BLIT_ROWS)
++        ROW_DONE(row, rowPtr);
++#endif
+     }
+ 
+-    for(; row != TIC80_FULLHEIGHT; ++row, rowPtr += TIC80_FULLWIDTH)
++    for(; row != TIC80_FULLHEIGHT; ++row, rowPtr += ROW_STEP)
++    {
+         if(UPDBDR()) pairs0 = pairs1 = NULL;
++        ROW_DONE(row, rowPtr);
++    }
+ 
+ #undef UPDBDR
+ }
+@@ -1144,8 +1174,13 @@ tic_mem* tic_core_create(s32 samplerate, tic80_pixel_color_format format)
+     // not guaranteed by malloc.
+     // Additionally, allocate TIC80_FULLHEIGHT + 1 lines to minimize glitches in linear scaling mode.
+     product->screen = linearAlloc(TIC80_FULLWIDTH * (TIC80_FULLHEIGHT + 1) * sizeof(u32));
++#else
++#if defined(TIC_BLIT_ROWS)
++    // one row, handed to tic_blit_row_hook as it is composed
++    product->screen = malloc(TIC80_FULLWIDTH * sizeof product->screen[0]);
+ #else
+     product->screen = malloc(TIC80_FULLWIDTH * TIC80_FULLHEIGHT * sizeof product->screen[0]);
++#endif
+ #endif
+     product->samples.count = samplerate * TIC80_SAMPLE_CHANNELS / TIC80_FRAMERATE;
+     product->samples.buffer = malloc(product->samples.count * TIC80_SAMPLESIZE);
+diff --git a/third_party/tic80/src/core/core.h b/third_party/tic80/src/core/core.h
+index ad52308..bc97d31 100644
+--- a/third_party/tic80/src/core/core.h
++++ b/third_party/tic80/src/core/core.h
+@@ -219,7 +219,11 @@ typedef struct
+     struct
+     {
+         tic_core_state_data state;
++#if !defined(TIC_CORE_NO_PAUSE_RAM)
++        // the studio's pause keeps the RAM; a build without the studio
++        // need not (TIC_CORE_NO_PAUSE_RAM): pause then keeps the RAM as it is
+         tic_ram ram;
++#endif
+         u8 input;
+ 
+         struct
+@@ -242,6 +246,11 @@ typedef struct
+ 
+ } tic_core;
+ 
++#if defined(TIC_BLIT_ROWS)
++// the port's: each composed row of the picture (core.c, tic_core_blit_ex)
++extern void (*tic_blit_row_hook)(s32 row, const u32* pixels);
++#endif
++
+ void tic_core_tick_io(tic_mem* memory);
+ void tic_core_set_keyboard_state(tic_mem* memory, const bool* keys);
+ void tic_core_sound_tick_start(tic_mem* memory);
+diff --git a/third_party/tic80/src/core/draw.c b/third_party/tic80/src/core/draw.c
+index 0f8a295..cb74a71 100644
+--- a/third_party/tic80/src/core/draw.c
++++ b/third_party/tic80/src/core/draw.c
+@@ -1052,7 +1052,22 @@ void tic_api_rect(tic_mem* memory, s32 x, s32 y, s32 width, s32 height, u32 colo
+         drawRect(core, x, y, width, height, c1);
+ }
+ 
+-static double ZBuffer[TIC80_WIDTH * TIC80_HEIGHT];
++// A port with little RAM may keep the depths as floats (TIC_ZBUFFER_FLOAT):
++// half the memory, and depth tests that only part ways where two depths
++// agree to 7 digits.
++#if defined(TIC_ZBUFFER_FLOAT)
++typedef float zdepth;
++#else
++typedef double zdepth;
++#endif
++#define ZBUFFER_BYTES (sizeof(zdepth) * TIC80_WIDTH * TIC80_HEIGHT)
++#if defined(TIC_LAZY_ZBUFFER)
++// Allocated the first time ttri() draws with depth: 261 KB most carts never
++// use, which a port with little RAM cannot keep for them all the time.
++static zdepth* ZBuffer;
++#else
++static zdepth ZBuffer[TIC80_WIDTH * TIC80_HEIGHT];
++#endif
+ // Set once ttri() with depth may have written to ZBuffer. While it is false, ZBuffer is all
+ // zeros and cls() does not need to clear its 261 KB again.
+ static bool ZBufferDirty = false;
+@@ -1072,7 +1087,7 @@ void tic_api_cls(tic_mem* tic, u8 color)
+ 
+         if(ZBufferDirty)
+         {
+-            ZEROMEM(ZBuffer);
++            memset(ZBuffer, 0, ZBUFFER_BYTES);
+             ZBufferDirty = false;
+         }
+     }
+@@ -1087,7 +1102,7 @@ void tic_api_cls(tic_mem* tic, u8 color)
+                 drawHLine(core, x, y, width, color);
+ 
+                 if(ZBufferDirty)
+-                    memset(&ZBuffer[y * TIC80_WIDTH + x], 0, sizeof(double) * (size_t)width);
++                    memset(&ZBuffer[y * TIC80_WIDTH + x], 0, sizeof(zdepth) * (size_t)width);
+             }
+     }
+ }
+@@ -2090,7 +2105,7 @@ static inline bool shaderStart(const ShaderAttr* a, Vec3* vars, s32 pixel)
+             vars->z += a->w.d[i] * t->d.z;
+         }
+ 
+-        if(ZBuffer[pixel] < vars->z)
++        if(ZBuffer[pixel] < (zdepth)vars->z)
+             ;
+         else
+             return false;
+@@ -2114,7 +2129,7 @@ static inline tic_color shaderEnd(const ShaderAttr* a, const Vec3* vars, s32 pix
+     TexData* data = a->data;
+ 
+     if(data->depth && color != TRANSPARENT_COLOR)
+-        ZBuffer[pixel] = vars->z;
++        ZBuffer[pixel] = (zdepth)vars->z;
+ 
+     return color;
+ }
+@@ -2738,6 +2753,10 @@ void tic_api_ttri(tic_mem* tic,
+ 
+     if(depth)
+     {
++#if defined(TIC_LAZY_ZBUFFER)
++        if(!ZBuffer && !(ZBuffer = calloc(1, ZBUFFER_BYTES)))
++            return; // no memory for it: the triangle is not drawn
++#endif
+         ZBufferDirty = true;
+         drawTtriDepth(tic, t, &texData, src);
+     }
+diff --git a/third_party/tic80/src/tic.h b/third_party/tic80/src/tic.h
+index 7ba37a1..5430319 100644
+--- a/third_party/tic80/src/tic.h
++++ b/third_party/tic80/src/tic.h
+@@ -102,6 +102,20 @@
+ #define TIC_BINARY_BANKS 4
+ #define TIC_BINARY_SIZE  (TIC_BINARY_BANKS * TIC_BANK_SIZE) // 4 * 64k = 256K
+ 
++// How much of a cart the build keeps in memory: all of it by default. A port
++// with little RAM keeps fewer banks, less code and no WASM binary; the file
++// format (TIC_BANK_BITS) is the same, and what does not fit is skipped as
++// the cart loads.
++#ifndef TIC_CART_BANKS
++#define TIC_CART_BANKS TIC_BANKS
++#endif
++#ifndef TIC_CART_CODE_SIZE
++#define TIC_CART_CODE_SIZE TIC_CODE_SIZE
++#endif
++#ifndef TIC_CART_BINARY_SIZE
++#define TIC_CART_BINARY_SIZE TIC_BINARY_SIZE
++#endif
++
+ #define TIC_BUTTONS  8
+ #define TIC_GAMEPADS (sizeof(tic80_gamepads) / sizeof(tic80_gamepad))
+ 
+@@ -446,12 +460,12 @@ typedef struct
+ 
+ typedef struct
+ {
+-    char data[TIC_CODE_SIZE];
++    char data[TIC_CART_CODE_SIZE];
+ } tic_code;
+ 
+ typedef struct
+ {
+-    char data[TIC_BINARY_SIZE];
++    char data[TIC_CART_BINARY_SIZE];
+     u32 size;
+ } tic_binary;
+ 
+@@ -512,7 +526,7 @@ typedef struct
+     union
+     {
+         tic_bank bank0;
+-        tic_bank banks[TIC_BANKS];
++        tic_bank banks[TIC_CART_BANKS];
+     };
+ 
+     tic_code code;

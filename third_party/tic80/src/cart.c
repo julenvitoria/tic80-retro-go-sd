@@ -159,6 +159,12 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
             const Chunk* chunk = (Chunk*)ptr;
             ptr += sizeof(Chunk);
 
+            if(chunk->bank >= TIC_CART_BANKS)
+            {
+                ptr += chunkSize(chunk);
+                continue;
+            }
+
             switch(chunk->type)
             {
                 case CHUNK_PALETTE:
@@ -206,6 +212,14 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
             const Chunk* chunk = (Chunk*)ptr;
             ptr += sizeof(Chunk);
 
+            // a bank the build does not keep: its data is skipped (code and
+            // the binary are not banked in memory, only in the file)
+            if(chunk->bank >= TIC_CART_BANKS && chunk->type != CHUNK_CODE && chunk->type != CHUNK_BINARY)
+            {
+                ptr += chunkSize(chunk);
+                continue;
+            }
+
             switch(chunk->type)
             {
                 case CHUNK_TILES: LOAD_CHUNK(cart->banks[chunk->bank].tiles); break;
@@ -227,7 +241,7 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
                     break;
 #if defined(BUILD_DEPRECATED)
                 case CHUNK_CODE_ZIP:
-                    tic_tool_unzip(cart->code.data, TIC_CODE_SIZE, ptr, MIN((s32)retro_le_to_cpu16(chunk->size), (s32)(end - ptr)));
+                    tic_tool_unzip(cart->code.data, sizeof(cart->code.data) - 1, ptr, MIN((s32)retro_le_to_cpu16(chunk->size), (s32)(end - ptr)));
                     break;
                 case CHUNK_COVER_DEP:
                 {
@@ -277,9 +291,10 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
             RFOR(const struct BinaryChunk*, chunk, binary)
             if(chunk->size)
             {
-                memcpy(dst, chunk->data, chunk->size);
-                dst += chunk->size;
-                total_size += chunk->size;
+                s32 n = MIN(chunk->size, (s32)(sizeof(cart->binary.data) - total_size));
+                memcpy(dst, chunk->data, n);
+                dst += n;
+                total_size += n;
             }
             cart->binary.size = total_size;
         }
@@ -287,11 +302,14 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
         if(!*cart->code.data)
         {
             char* dst = cart->code.data;
+            s32 left = sizeof(cart->code.data) - 1; // the string's end stays
             RFOR(const struct CodeChunk*, chunk, code)
-            if(chunk->data)
+            if(chunk->data && left > 0)
             {
-                memcpy(dst, chunk->data, chunk->size);
-                dst += chunk->size;
+                s32 n = MIN(chunk->size, left);
+                memcpy(dst, chunk->data, n);
+                dst += n;
+                left -= n;
             }
         }
     }
@@ -350,7 +368,7 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
     memcpy(&defaultWaveforms, Waveforms, sizeof Waveforms);
     memcpy(&defaultPalettes, Sweetie16, sizeof Sweetie16);
 
-    for(s32 i = 0; i < TIC_BANKS; i++)
+    for(s32 i = 0; i < TIC_CART_BANKS; i++)
     {
         if(memcmp(&cart->banks[i].sfx.waveforms, &defaultWaveforms, sizeof defaultWaveforms) == 0 && memcmp(&cart->banks[i].palette, &defaultPalettes, sizeof defaultPalettes) == 0)
         {
@@ -389,8 +407,8 @@ s32 tic_cart_save(const tic_cartridge* cart, u8* buffer)
     // The code is a string, but a cart can fill the buffer it lives in, and
     // strlen would then read on into the bank behind it: memchr stops at the
     // buffer's own end, and the chunk lengths come from what it found.
-    const char* terminator = memchr(cart->code.data, 0, TIC_CODE_SIZE);
-    const s32 codeSize = terminator ? (s32)(terminator - cart->code.data) : TIC_CODE_SIZE;
+    const char* terminator = memchr(cart->code.data, 0, sizeof(cart->code.data));
+    const s32 codeSize = terminator ? (s32)(terminator - cart->code.data) : (s32)sizeof(cart->code.data);
 
     ptr = cart->code.data;
     s32 codeLeft = codeSize;
