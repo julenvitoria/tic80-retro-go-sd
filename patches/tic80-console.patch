@@ -1,3 +1,34 @@
+diff --git a/third_party/lua/llimits.h b/third_party/lua/llimits.h
+index d1036f6..3bb13d6 100644
+--- a/third_party/lua/llimits.h
++++ b/third_party/lua/llimits.h
+@@ -112,7 +112,9 @@ typedef LUAI_UACINT l_uacInt;
+ 
+ #define cast_void(i)	cast(void, (i))
+ #define cast_byte(i)	cast(lu_byte, (i))
++#if !defined(cast_num)  /* (TIC_FAST_I2D: src/glue.h's) */
+ #define cast_num(i)	cast(lua_Number, (i))
++#endif
+ #define cast_int(i)	cast(int, (i))
+ #define cast_uchar(i)	cast(unsigned char, (i))
+ 
+diff --git a/third_party/lua/luaconf.h b/third_party/lua/luaconf.h
+index 9eeeea6..7a7d1ab 100644
+--- a/third_party/lua/luaconf.h
++++ b/third_party/lua/luaconf.h
+@@ -444,10 +444,12 @@
+ ** has an exact representation as a float; MAXINTEGER may not have one,
+ ** and therefore its conversion to float may have an ill-defined value.)
+ */
++#if !defined(lua_numbertointeger)  /* (TIC_FAST_I2D: src/glue.h's) */
+ #define lua_numbertointeger(n,p) \
+   ((n) >= (LUA_NUMBER)(LUA_MININTEGER) && \
+    (n) < -(LUA_NUMBER)(LUA_MININTEGER) && \
+       (*(p) = (LUA_INTEGER)(n), 1))
++#endif
+ 
+ 
+ /* now the variable definitions */
 diff --git a/third_party/tic80/src/api/lua.c b/third_party/tic80/src/api/lua.c
 index 6d48a72..867789a 100644
 --- a/third_party/tic80/src/api/lua.c

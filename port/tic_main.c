@@ -59,6 +59,8 @@ volatile uint32_t tic_stage, tic_frames, tic_skipped;
 volatile uint32_t tic_heap_size, tic_heap_used, tic_heap_peak;
 volatile uint32_t tic_cyc_mean, tic_cyc_max;    /* DWT cycles of a frame's work, last 64 frames */
 volatile uint32_t tic_snd_under;                /* samples the DMA found the ring without */
+volatile uint32_t tic_snd_extra;                /* frames of sound made without a game frame (audio_keep_up) */
+volatile uint32_t tic_skip_fw, tic_skip_snd;    /* frames not composed: the firmware's pacer said so, the sound */
 volatile uint32_t tic_errors;                   /* script errors reported */
 enum { ST_ENTRY = 1, ST_HEAP, ST_CACHED, ST_LOADED, ST_RUNNING, ST_FAILED = 0xDEAD };
 
@@ -209,7 +211,23 @@ static void audio_release(void)
     audio_stop_playing();
 }
 
-/* the frame's samples (stereo) into the ring, mono */
+/* the samples the engine made last (stereo) into the ring, mono */
+static void audio_push(void)
+{
+    const s16 *s = tic->product.samples.buffer;
+    int n = tic->product.samples.count / 2;
+    if (ring_fill() + n >= RING) return;
+    uint16_t h = ring_head;
+    for (int k = 0; k < n; k++) {
+        ring[h] = (int16_t)((s[2 * k] + s[2 * k + 1]) >> 1);
+        h = (uint16_t)((h + 1) & (RING - 1));
+    }
+    __asm__ volatile("" ::: "memory");      /* the samples before the head that shows them */
+    ring_head = h;
+}
+
+/* the frame's samples into the ring, with the menu's volume, counting what
+   the DMA found missing since the last frame */
 static void audio_submit(void)
 {
     static int vol, muted;
@@ -232,25 +250,48 @@ static void audio_submit(void)
         snd_edges = e;
         snd_tail = tl;
     }
-    const s16 *s = tic->product.samples.buffer;
-    int n = tic->product.samples.count / 2;
-    if (ring_fill() + n >= RING) return;
-    uint16_t h = ring_head;
-    for (int k = 0; k < n; k++) {
-        ring[h] = (int16_t)((s[2 * k] + s[2 * k + 1]) >> 1);
-        h = (uint16_t)((h + 1) & (RING - 1));
-    }
-    __asm__ volatile("" ::: "memory");      /* the samples before the head that shows them */
-    ring_head = h;
+    audio_push();
 }
 
-/* the frame's pacing: no more than QUEUE frames of sound queued; a DMA
-   that stands still 200 ms is started again (gmrunner's lesson: the wait
-   must not be endless, or the watchdog resets the console) */
+/* A game slower than 60 frames a second (its Lua too heavy for the console)
+   makes 735 samples a frame while the DMA takes more: the sound came out in
+   pieces (Balmung lost 42 % of it on the console). So the sound goes on
+   without the game: while the ring holds less than the DMA will take during
+   the next game frame -- the most it took during one lately, and half a
+   frame more -- the music and the effects are ticked and synthesized on
+   their own (tic_core_sound_tick_start/end and tic_core_synth_sound, what a
+   game frame does for them), and play at their tempo and pitch, ahead of
+   the game: gmrunner's answer to the same problem. The registers a cart
+   writes itself hold as they were (the engine's ring of them, made so that
+   a late tick does not crackle). */
+#define EXTRA_MAX 6                         /* frames of sound made at most after a game frame */
+static int snd_need;                        /* samples the DMA takes during a game frame, lately at most */
+
+static int audio_target(void) { return snd_need + FRAME_SAMPLES / 2; }
+
+static void audio_keep_up(uint32_t edges_this_frame)
+{
+    int took = (int)edges_this_frame * FRAME_SAMPLES;
+    snd_need = took > snd_need ? took : snd_need - snd_need / 32;   /* the peak, slowly let go */
+    for (int k = 0; k < EXTRA_MAX && ring_fill() < audio_target(); k++) {
+        tic_core_sound_tick_start(tic);
+        tic_core_sound_tick_end(tic);
+        tic_core_synth_sound(tic);
+        audio_push();
+        tic_snd_extra++;
+    }
+}
+
+/* the frame's pacing: no more than QUEUE frames of sound queued (or what
+   audio_keep_up() keeps for a slow game); a DMA that stands still 200 ms
+   is started again (gmrunner's lesson: the wait must not be endless, or the
+   watchdog resets the console) */
 static void audio_pace(void)
 {
     uint32_t t0 = HAL_GetTick();
-    while (ring_fill() > (QUEUE - 1) * FRAME_SAMPLES) {
+    int limit = (QUEUE - 1) * FRAME_SAMPLES;
+    if (audio_target() > limit) limit = audio_target();
+    while (ring_fill() > limit) {
         uint32_t d = dma_counter;
         while (dma_counter == d) {
             wdog_refresh();
@@ -264,8 +305,12 @@ static void audio_pace(void)
     }
 }
 
-/* whether the frame about to run may be composed: with a frame of sound or
-   less queued the game is behind, and the frame runs without the blit */
+/* Whether the frame about to run is composed: with a frame of sound or less
+   queued the game is behind, and the frame runs without the blit (at most
+   three in a row) to catch up. A game too slow to catch up gets its sound
+   made without it (audio_keep_up()), which also forgives its lag: the ring
+   is filled again, so such a game is composed every frame and moves
+   smoothly at its own speed, instead of showing one frame in four. */
 static bool audio_can_draw(void) { return ring_fill() > FRAME_SAMPLES; }
 
 /* --------------------------------------------------------- persistent memory */
@@ -461,7 +506,11 @@ void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
     uint32_t pmem_tick = HAL_GetTick();
     for (;;) {
         wdog_refresh();
-        bool draw = common_emu_frame_loop() && audio_can_draw();
+        uint32_t edges0 = dma_counter;
+        bool fw = common_emu_frame_loop(), ahead = audio_can_draw();
+        bool draw = fw && ahead;
+        tic_skip_fw += !fw;
+        tic_skip_snd += !ahead;
         static int skip_run;
         if (draw || ++skip_run > 3) { draw = true; skip_run = 0; }
         odroid_gamepad_state_t joy;
@@ -485,6 +534,7 @@ void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
         }
         audio_submit();
         tic_frames++;
+        audio_keep_up(dma_counter - edges0);
         {
             static uint32_t sum, top, k;
             uint32_t c = c1 - c0;

@@ -112,7 +112,9 @@ typedef LUAI_UACINT l_uacInt;
 
 #define cast_void(i)	cast(void, (i))
 #define cast_byte(i)	cast(lu_byte, (i))
+#if !defined(cast_num)  /* (TIC_FAST_I2D: src/glue.h's) */
 #define cast_num(i)	cast(lua_Number, (i))
+#endif
 #define cast_int(i)	cast(int, (i))
 #define cast_uchar(i)	cast(unsigned char, (i))
 

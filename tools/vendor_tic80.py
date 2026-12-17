@@ -52,6 +52,10 @@ build is checked against frame by frame. patches/tic80-console.patch:
   memory); a cart without them, or one sync() writes to, gets a copy (82 KB).
 - Lua bytecode in chunks of type 31, loaded with lua_load a piece at a time
   (tools/tic_prep.py compiles the cart's Lua on the PC).
+- Lua's cast_num and lua_numbertointeger only defined if not already: with
+  TIC_FAST_I2D src/glue.h defines them to go through the FPU's 32-bit VCVT
+  when the value fits (the ARM has no 64-bit conversion; libgcc's software
+  one was 4.6 % of a heavy cart's time). The same values come out.
 
 To change one: edit third_party/, then write the patch again from the
 pristine copy (git diff <the vendoring commit> -- third_party/tic80

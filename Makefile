@@ -34,9 +34,10 @@ ENGINE_DEFS := -DTIC_RUNTIME_STATIC -DTIC_BUILD_WITH_LUA -DLUA_COMPAT_5_2 -DTIC8
 # console scaling each row onto the LCD; the code and bank 0 are read where
 # the cart was loaded (the console's flash), and the sound buffers hold 33 ms,
 # not 100. Lua keeps its 64-bit numbers: with LUA_32BITS TIC-80's own
-# pattern demo draws its dither masks wrong.
+# pattern demo draws its dither masks wrong; but those that fit in 32 bits
+# go between integer and float through the FPU (TIC_FAST_I2D, src/glue.h).
 CART_DEFS := -DTIC_CART_BANKS=1 -DTIC_CART_CODE_SIZE=65540 -DTIC_CART_BINARY_SIZE=4 -DTIC_CORE_NO_PAUSE_RAM -DTIC_LAZY_ZBUFFER -DTIC_ZBUFFER_FLOAT -DTIC_BLIT_ROWS \
-             -DTIC_CART_CODE_EXTERNAL -DTIC_CART_BANK_EXTERNAL -DTIC_BLIP_DIVISOR=30
+             -DTIC_CART_CODE_EXTERNAL -DTIC_CART_BANK_EXTERNAL -DTIC_BLIP_DIVISOR=30 -DTIC_FAST_I2D
 ifneq ($(FULL),1)
 ENGINE_DEFS += $(CART_DEFS)
 endif

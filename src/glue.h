@@ -30,3 +30,39 @@ void tic_srand(unsigned int seed);
 #define l_srand(x)          tic_srand(x)
 #define L_RANDMAX           2147483647
 #define l_randomizePivot()  0u
+
+/* TIC_FAST_I2D (the console's builds). Lua's integers are 64 bits (long
+   long), its floats doubles, and the ARM has no instruction to turn one
+   into the other: libgcc does it in software (__aeabi_l2d, __aeabi_d2lz).
+   An integer meets a float in every comparison or sum that mixes them and
+   in every lua_tonumber of an integer -- TIC-80's API reads all its
+   arguments so --, and a float becomes an integer in every table index and
+   math.floor: 4.6 % of Balmung's time on the console went to l2d alone.
+   A value that fits in 32 bits, nearly all of them, goes through the FPU's
+   VCVT instead, and comes out the same. */
+#ifdef TIC_FAST_I2D
+#include <stdint.h>
+
+static inline double tic_i2d(long long i)
+{
+    int32_t w = (int32_t)i;
+    return (long long)w == i ? (double)w : (double)i;
+}
+
+/* lua_numbertointeger: n truncated into *p if it fits a lua_Integer */
+static inline int tic_d2i(double n, long long *p)
+{
+    if (n > -2147483649.0 && n < 2147483648.0) {
+        *p = (int32_t)n;
+        return 1;
+    }
+    if (n >= -9223372036854775808.0 && n < 9223372036854775808.0) {
+        *p = (long long)n;
+        return 1;
+    }
+    return 0;
+}
+
+#define cast_num(i) _Generic((i), long long: tic_i2d((long long)(i)), default: ((double)(i)))
+#define lua_numbertointeger(n, p) tic_d2i((n), (p))
+#endif
