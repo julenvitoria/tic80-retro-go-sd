@@ -35,10 +35,11 @@ can:
   cart writes to it.
 - The deprecated GIF cover is dropped (it is only the picture the studio
   shows); everything else is copied as it was.
-- A Fennel cart is turned into Lua first, by Fennel's own compiler
-  (third_party/fennel/fennel.lua, run with lupa) the way TIC-80 runs it:
-  then it is a Lua cart, compiled like the others, its leading comments
-  kept with Lua's "--" and "script: lua", its LANG chunk Lua's.
+- A Fennel or MoonScript cart is turned into Lua first, by the language's
+  own compiler (third_party/fennel/fennel.lua; third_party/moonscript with
+  LuLPeg for its LPeg; run with lupa) the way TIC-80 runs it: then it is a
+  Lua cart, compiled like the others, its leading comments kept with Lua's
+  "--" and "script: lua", its LANG chunk Lua's.
 
 --text writes instead a plain .tic, as TIC-80 itself reads it: the code as
 text and the data chunks as they were (a CHUNK_CODE_ZIP inflated, the GIF
@@ -100,8 +101,11 @@ LANGS = [
 CORE_LANGS = {"lua"}           # what the console core is built with
 # Languages that compile to Lua: turned into Lua here, on the PC, so the
 # console runs them as it runs a Lua cart (and with lupa, compiled)
-TRANSLATED = {"fennel"}
-FENNEL_LUA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "third_party", "fennel", "fennel.lua")
+TRANSLATED = {"fennel", "moon"}
+THIRD_PARTY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "third_party")
+FENNEL_LUA = os.path.join(THIRD_PARTY, "fennel", "fennel.lua")
+MOONSCRIPT_LUA = os.path.join(THIRD_PARTY, "moonscript", "moonscript.lua")
+LULPEG_LUA = os.path.join(THIRD_PARTY, "lulpeg", "lulpeg.lua")
 LUA_ID = 10
 
 
@@ -518,6 +522,31 @@ def fennel_to_lua(code):
     return bytes(lua)
 
 
+def moon_to_lua(code):
+    """a MoonScript cart's code as Lua, compiled by MoonScript's own compiler
+    (the one TIC-80 builds in: src/api/moonscript.c loads it with
+    moonscript.base.loadstring); its LPeg is LuLPeg, LPeg in pure Lua, as
+    lupa cannot load LPeg's C"""
+    try:
+        from lupa import lua53
+    except ImportError:
+        raise CartError("a MoonScript cart is turned into Lua with lupa (pip install lupa)")
+    rt = lua53.LuaRuntime(encoding=None)
+    with open(LULPEG_LUA, "rb") as f:
+        lulpeg = f.read()
+    with open(MOONSCRIPT_LUA, "rb") as f:
+        moon = f.read()
+    compile_ = rt.eval(b"function(lulpeg, moon, src) "
+                       b"package.preload['lpeg'] = function() return load(lulpeg, '=lulpeg')() end "
+                       b"assert(load(moon, '=moonscript'))() "
+                       b"local code, err = require('moonscript.base').to_lua(src) "
+                       b"return code or false, err end")
+    lua, err = compile_(lulpeg, moon, code)
+    if not lua:
+        raise CartError(f"the MoonScript code does not compile: {bytes(err).decode('utf-8', 'replace') if err else '?'}")
+    return bytes(lua)
+
+
 def to_lua(chunks, code, lang):
     """(chunks, code) of a cart in a language that compiles to Lua, as a Lua
     cart: the code compiled, after its leading comment lines (title, author,
@@ -532,7 +561,7 @@ def to_lua(chunks, code, lang):
             continue
         head.append(b"--" + body)
     head.append(b"-- script: lua")
-    lua = {"fennel": fennel_to_lua}[lang](code)
+    lua = {"fennel": fennel_to_lua, "moon": moon_to_lua}[lang](code)
     chunks = [(t, b, p) for t, b, p in chunks if t != CHUNK["LANG"]] + [(CHUNK["LANG"], 0, bytes([LUA_ID]))]
     return chunks, b"\n".join(head) + b"\n" + lua
 

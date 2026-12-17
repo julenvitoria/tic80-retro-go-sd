@@ -7,10 +7,10 @@ firmware **retro-go SD**. Es el propio motor de TIC-80 (dibujo, chip de
 sonido, API de Lua), recortado para caber en la memoria de la consola y
 comprobado fotograma a fotograma contra el original en el PC.
 
-- **Cartuchos de Lua, y de Fennel**: `tools/tic_prep.py` traduce Fennel a
-  Lua en el PC, con el propio compilador de Fennel, y la consola lo ejecuta
-  como Lua. Los demás lenguajes (JavaScript, Wren, MoonScript, Python...)
-  no van incluidos: no cabrían junto a Lua.
+- **Cartuchos de Lua, y de Fennel y MoonScript**: `tools/tic_prep.py`
+  traduce esos dos a Lua en el PC, con sus propios compiladores, y la
+  consola los ejecuta como Lua. Los demás lenguajes (JavaScript, Wren,
+  Python...) no van incluidos: no cabrían junto a Lua.
 - **También cartuchos PRO**: sus ocho bancos se leen desde la flash, tal
   como los escribe `tools/tic_prep.py`, y el código de más de 64 KB cabe una
   vez compilado. Lo que sigue limitando es la memoria que use su Lua.

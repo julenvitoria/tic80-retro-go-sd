@@ -2,3 +2,5 @@
 tic80    https://github.com/nesbox/TIC-80 3f80fb39cdb07e1d4d71ec631edae0b6dc94dd21
 lua      https://github.com/lua/lua 75ea9ccbea7c4886f30da147fb67b693b2624c26
 blip-buf https://github.com/nesbox/blip-buf 330226d9b55ecbeea644e17b5e0f096a165ca07e
+moonscript https://github.com/nesbox/moonscript 17179283012b392bff972ad66231d73bfeec6e90
+lulpeg   https://github.com/pygy/LuLPeg f07f5be09d0461b1e83a8f811ca2c9cb79a69ab2

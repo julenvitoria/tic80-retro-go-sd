@@ -7,10 +7,10 @@ The [TIC-80](https://tic80.com) fantasy console as an external core for the
 Lua API), trimmed to fit the console's memory and checked frame by frame
 against the original on the PC.
 
-- **Lua carts, and Fennel ones**: `tools/tic_prep.py` turns Fennel into
-  Lua on the PC, with Fennel's own compiler, so the console runs it as Lua.
-  Other languages (JavaScript, Wren, MoonScript, Python...) are not built
-  in: they would not fit next to Lua.
+- **Lua carts, and Fennel and MoonScript ones**: `tools/tic_prep.py` turns
+  those two into Lua on the PC, with their own compilers, so the console
+  runs them as Lua. Other languages (JavaScript, Wren, Python...) are not
+  built in: they would not fit next to Lua.
 - **PRO carts too**: their eight banks are read from the flash, as
   `tools/tic_prep.py` writes them, and code over 64 KB fits once compiled.
   What still limits a cart is the memory its Lua takes.

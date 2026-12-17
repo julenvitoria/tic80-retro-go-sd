@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Copy the part of TIC-80 the console core builds into third_party/.
 
-    python3 tools/vendor_tic80.py --src PATH_TO_TIC80_CHECKOUT
+    python3 tools/vendor_tic80.py --src PATH_TO_TIC80_CHECKOUT --lulpeg PATH_TO_LULPEG_CHECKOUT
 
 PATH_TO_TIC80_CHECKOUT is a clone of github.com/nesbox/TIC-80 with the
-vendor/lua and vendor/blip-buf submodules checked out
-(git submodule update --init --depth 1 vendor/lua vendor/blip-buf).
+vendor/lua, vendor/blip-buf and vendor/moonscript submodules checked out
+(git submodule update --init --depth 1 vendor/lua vendor/blip-buf
+vendor/moonscript); PATH_TO_LULPEG_CHECKOUT one of github.com/pygy/LuLPeg.
 
 What is copied, and what is not:
 
@@ -21,7 +22,14 @@ What is copied, and what is not:
 - third_party/blip-buf: the band-limited sound buffer the sound chip uses.
 - third_party/fennel/fennel.lua: Fennel's compiler, which tools/tic_prep.py
   runs on the PC (with lupa) to turn a Fennel cart into Lua; not built
-  into the core. TIC-80's Lua demos and its Fennel demo go to tests/carts.
+  into the core.
+- third_party/moonscript/moonscript.lua: MoonScript's compiler, all its
+  modules in one file as TIC-80 builds it in (taken out of
+  vendor/moonscript/moonscript.h); and third_party/lulpeg/lulpeg.lua,
+  LuLPeg, LPeg in pure Lua, which it needs on the PC, where lupa cannot
+  load LPeg's C. tools/tic_prep.py runs both to turn a MoonScript cart into
+  Lua; neither is built into the core.
+TIC-80's Lua demos and its Fennel and MoonScript ones go to tests/carts.
 - tests/carts: TIC-80's own Lua demos (MIT, as the engine), the carts
   `make test` runs; tools/tic_prep.py reads them as they are (text projects).
 
@@ -108,15 +116,20 @@ def copy(src, dst):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--src", required=True, help="a TIC-80 checkout with vendor/lua and vendor/blip-buf")
+    ap.add_argument("--src", required=True, help="a TIC-80 checkout with vendor/lua, vendor/blip-buf and vendor/moonscript")
+    ap.add_argument("--lulpeg", required=True, help="a LuLPeg checkout (github.com/pygy/LuLPeg)")
     ap.add_argument("--dest", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "third_party"))
     a = ap.parse_args()
     src, dest = os.path.abspath(a.src), os.path.abspath(a.dest)
-    for need in ("src/tic.c", "vendor/lua/lua.h", "vendor/blip-buf/blip_buf.c"):
+    lulpeg = os.path.abspath(a.lulpeg)
+    for need in ("src/tic.c", "vendor/lua/lua.h", "vendor/blip-buf/blip_buf.c", "vendor/moonscript/moonscript.h"):
         if not os.path.exists(os.path.join(src, need)):
-            sys.exit(f"{src}: no {need} (are the vendor/lua and vendor/blip-buf submodules checked out?)")
+            sys.exit(f"{src}: no {need} (are the vendor/lua, vendor/blip-buf and vendor/moonscript submodules "
+                     "checked out?)")
+    if not os.path.exists(os.path.join(lulpeg, "lulpeg.lua")):
+        sys.exit(f"{lulpeg}: not a LuLPeg checkout")
 
-    for sub in ("tic80", "lua", "blip-buf", "fennel"):
+    for sub in ("tic80", "lua", "blip-buf", "fennel", "moonscript", "lulpeg"):
         shutil.rmtree(os.path.join(dest, sub), ignore_errors=True)
 
     t = os.path.join(dest, "tic80")
@@ -146,12 +159,24 @@ def main():
     # cart into Lua
     copy(os.path.join(src, "vendor", "fennel", "fennel.lua"), os.path.join(dest, "fennel", "fennel.lua"))
 
+    # MoonScript's compiler, out of the C array TIC-80 builds it in from, and
+    # LuLPeg for the LPeg it needs
+    with open(os.path.join(src, "vendor", "moonscript", "moonscript.h")) as f:
+        h = f.read()
+    moon = bytes(int(x, 16) for x in re.findall(r"0x([0-9a-fA-F]{2})", h[h.index("{") + 1:h.rindex("}")]))
+    os.makedirs(os.path.join(dest, "moonscript"), exist_ok=True)
+    with open(os.path.join(dest, "moonscript", "moonscript.lua"), "wb") as f:
+        f.write(moon)
+    copy(os.path.join(src, "vendor", "moonscript", "LICENSE"), os.path.join(dest, "moonscript", "LICENSE"))
+    copy(os.path.join(lulpeg, "lulpeg.lua"), os.path.join(dest, "lulpeg", "lulpeg.lua"))
+    copy(os.path.join(lulpeg, "LICENSE"), os.path.join(dest, "lulpeg", "LICENSE"))
+
     tc = os.path.join(dest, "..", "tests", "carts")
     shutil.rmtree(tc, ignore_errors=True)
     os.makedirs(tc)
     demos = os.path.join(src, "demos")
     for f in sorted(os.listdir(demos)):
-        if f.endswith((".lua", ".fnl")):
+        if f.endswith((".lua", ".fnl", ".moon")):
             copy(os.path.join(demos, f), os.path.join(tc, f))
     copy(os.path.join(src, "LICENSE"), os.path.join(tc, "LICENSE"))
 
@@ -171,6 +196,9 @@ def main():
         f.write(f"tic80    https://github.com/nesbox/TIC-80 {git_head(src)}\n")
         f.write(f"lua      https://github.com/lua/lua {git_head(lua_src)}\n")
         f.write(f"blip-buf https://github.com/nesbox/blip-buf {git_head(os.path.join(src, 'vendor', 'blip-buf'))}\n")
+        f.write(f"moonscript https://github.com/nesbox/moonscript "
+                f"{git_head(os.path.join(src, 'vendor', 'moonscript'))}\n")
+        f.write(f"lulpeg   https://github.com/pygy/LuLPeg {git_head(lulpeg)}\n")
     print(f"vendored into {dest}")
 
 
