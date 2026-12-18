@@ -14,6 +14,9 @@
 #include <math.h>
 
 #include "lua.h"
+#if defined(LUA_TIC_FAST)
+#include "lstate.h"   /* math.floor's argument floored in place */
+#endif
 
 #include "lauxlib.h"
 #include "lualib.h"
@@ -103,6 +106,25 @@ static void pushnumint (lua_State *L, lua_Number d) {
 
 
 static int math_floor (lua_State *L) {
+#if defined(LUA_TIC_FAST)
+  /* the argument read and floored where it is, not through four calls of
+     the API: the same result (pushnumint's), the same one value returned */
+  StkId o = L->ci->func + 1;
+  if (o < L->top) {
+    if (ttisinteger(o)) {
+      L->top = o + 1;
+      return 1;
+    }
+    if (ttisfloat(o)) {
+      lua_Number f = l_mathop(floor)(fltvalue(o));
+      lua_Integer n;
+      if (lua_numbertointeger(f, &n)) { setivalue(o, n); }
+      else { setfltvalue(o, f); }
+      L->top = o + 1;
+      return 1;
+    }
+  }
+#endif
   if (lua_isinteger(L, 1))
     lua_settop(L, 1);  /* integer is its own floor */
   else {

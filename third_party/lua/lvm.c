@@ -315,7 +315,12 @@ static int LEintfloat (lua_Integer i, lua_Number f) {
 /*
 ** Return 'l < r', for numbers.
 */
-static int LTnum (const TValue *l, const TValue *r) {
+#if defined(LUA_NUM_COMPARE)
+#define l_numcmp static inline __attribute__((always_inline)) int   /* in line in the VM's OP_LT/OP_LE */
+#else
+#define l_numcmp static int
+#endif
+l_numcmp LTnum (const TValue *l, const TValue *r) {
   if (ttisinteger(l)) {
     lua_Integer li = ivalue(l);
     if (ttisinteger(r))
@@ -338,7 +343,7 @@ static int LTnum (const TValue *l, const TValue *r) {
 /*
 ** Return 'l <= r', for numbers.
 */
-static int LEnum (const TValue *l, const TValue *r) {
+l_numcmp LEnum (const TValue *l, const TValue *r) {
   if (ttisinteger(l)) {
     lua_Integer li = ivalue(l);
     if (ttisinteger(r))
@@ -556,6 +561,16 @@ lua_Integer luaV_div (lua_State *L, lua_Integer m, lua_Integer n) {
     return intop(-, 0, m);   /* n==-1; avoid overflow with 0x80000...//-1 */
   }
   else {
+#if defined(LUA_INT32_DIV)
+    /* both in 32 bits: the ARM's divide, not libgcc's 64-bit one (the
+       special cases, -1 and 0, are above) */
+    if (m == (int32_t)m && n == (int32_t)n) {
+      int32_t a = (int32_t)m, b = (int32_t)n, q = a / b;
+      if ((a ^ b) < 0 && a % b != 0)
+        q -= 1;
+      return q;
+    }
+#endif
     lua_Integer q = m / n;  /* perform C division */
     if ((m ^ n) < 0 && m % n != 0)  /* 'm/n' would be negative non-integer? */
       q -= 1;  /* correct result for different rounding */
@@ -576,6 +591,14 @@ lua_Integer luaV_mod (lua_State *L, lua_Integer m, lua_Integer n) {
     return 0;   /* m % -1 == 0; avoid overflow with 0x80000...%-1 */
   }
   else {
+#if defined(LUA_INT32_DIV)
+    if (m == (int32_t)m && n == (int32_t)n) {    /* as luaV_div */
+      int32_t a = (int32_t)m, b = (int32_t)n, r = a % b;
+      if (r != 0 && (a ^ b) < 0)
+        r += b;
+      return r;
+    }
+#endif
     lua_Integer r = m % n;
     if (r != 0 && (m ^ n) < 0)  /* 'm/n' would be non-integer negative? */
       r += n;  /* correct result for different rounding */
@@ -1165,14 +1188,69 @@ void luaV_execute (lua_State *L) {
       vmcase(OP_EQ) {
         TValue *rb = RKB(i);
         TValue *rc = RKC(i);
+#if defined(LUA_NUM_COMPARE)
+        /* values of one simple type compared here, not in a call to
+           luaV_equalobj; tables, userdata and two kinds of number go there
+           (metamethods; 1 == 1.0) */
+        int res;
+        if (ttisinteger(rb) && ttisinteger(rc))
+          res = (ivalue(rb) == ivalue(rc));
+        else if (ttisfloat(rb) && ttisfloat(rc))
+          res = luai_numeq(fltvalue(rb), fltvalue(rc));
+        else if (ttisshrstring(rb) && ttisshrstring(rc))
+          res = eqshrstr(tsvalue(rb), tsvalue(rc));
+        else if (ttisnil(rb) || ttisnil(rc))
+          res = (ttisnil(rb) && ttisnil(rc));
+        else if (ttisboolean(rb) && ttisboolean(rc))
+          res = (bvalue(rb) == bvalue(rc));
+        else
+          Protect(res = luaV_equalobj(L, rb, rc));
+        if (res != GETARG_A(i))
+          ci->u.l.savedpc++;
+        else
+          donextjump(ci);
+#else
         Protect(
           if (luaV_equalobj(L, rb, rc) != GETARG_A(i))
             ci->u.l.savedpc++;
           else
             donextjump(ci);
         )
+#endif
         vmbreak;
       }
+#if defined(LUA_NUM_COMPARE)
+      /* two numbers compared here, as Lua 5.4 does, not in a call to
+         luaV_lessthan (5 % of a heavy cart's time on the PC) */
+      vmcase(OP_LT) {
+        TValue *rb = RKB(i);
+        TValue *rc = RKC(i);
+        int res;
+        if (ttisnumber(rb) && ttisnumber(rc))
+          res = LTnum(rb, rc);
+        else
+          Protect(res = luaV_lessthan(L, rb, rc));
+        if (res != GETARG_A(i))
+          ci->u.l.savedpc++;
+        else
+          donextjump(ci);
+        vmbreak;
+      }
+      vmcase(OP_LE) {
+        TValue *rb = RKB(i);
+        TValue *rc = RKC(i);
+        int res;
+        if (ttisnumber(rb) && ttisnumber(rc))
+          res = LEnum(rb, rc);
+        else
+          Protect(res = luaV_lessequal(L, rb, rc));
+        if (res != GETARG_A(i))
+          ci->u.l.savedpc++;
+        else
+          donextjump(ci);
+        vmbreak;
+      }
+#else
       vmcase(OP_LT) {
         Protect(
           if (luaV_lessthan(L, RKB(i), RKC(i)) != GETARG_A(i))
@@ -1191,6 +1269,7 @@ void luaV_execute (lua_State *L) {
         )
         vmbreak;
       }
+#endif
       vmcase(OP_TEST) {
         if (GETARG_C(i) ? l_isfalse(ra) : !l_isfalse(ra))
             ci->u.l.savedpc++;

@@ -79,6 +79,19 @@ build is checked against frame by frame. patches/tic80-console.patch:
   room for what the cycle lets be allocated: the garbage piled up at
   stepmul 200 was what filled the console's heap (Deadly Skeltons, 659 KB
   peak; 549 with it).
+- LUA_NUM_COMPARE (third_party/lua/lvm.c): OP_LT and OP_LE compare two
+  numbers in the VM (LTnum/LEnum in line), OP_EQ two values of one simple
+  type, as Lua 5.4 does, instead of a call to luaV_lessthan, luaV_lessequal
+  or luaV_equalobj; tables, userdata and mixed numbers still go there.
+- LUA_INT32_DIV (third_party/lua/lvm.c): integer // and % of two values that
+  fit in 32 bits with a 32-bit divide (the ARM's SDIV), not libgcc's 64-bit
+  routine; the same results (-1 and 0 are handled before).
+- LUA_TIC_FAST (api/luaapi.c, third_party/lua/lmathlib.c): the API's number
+  arguments read in place (argS32: an integer that fits in 32 bits is
+  itself, a float cut as C cuts it, anything else as lua_tonumber), the
+  core's pointer read from the closure's upvalue (argCore), math.floor's
+  argument floored in place. On the PC: Mario Bros 10 %, Wolf 80 13 %,
+  Raycast Racer 15 % fewer instructions, the same frames in 155 carts.
 - TIC_LAZY_ZBUFFER / TIC_ZBUFFER_FLOAT: ttri()'s depth buffer (261 KB of
   doubles) allocated when a cart first draws with depth, and in floats.
 - TIC_BLIT_ROWS: the picture composed a row at a time, each row handed to

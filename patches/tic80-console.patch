@@ -149,6 +149,46 @@ index d1036f6..3bb13d6 100644
  #define cast_int(i)	cast(int, (i))
  #define cast_uchar(i)	cast(unsigned char, (i))
  
+diff --git a/third_party/lua/lmathlib.c b/third_party/lua/lmathlib.c
+index 7ef7e59..79e109e 100644
+--- a/third_party/lua/lmathlib.c
++++ b/third_party/lua/lmathlib.c
+@@ -14,6 +14,9 @@
+ #include <math.h>
+ 
+ #include "lua.h"
++#if defined(LUA_TIC_FAST)
++#include "lstate.h"   /* math.floor's argument floored in place */
++#endif
+ 
+ #include "lauxlib.h"
+ #include "lualib.h"
+@@ -103,6 +106,25 @@ static void pushnumint (lua_State *L, lua_Number d) {
+ 
+ 
+ static int math_floor (lua_State *L) {
++#if defined(LUA_TIC_FAST)
++  /* the argument read and floored where it is, not through four calls of
++     the API: the same result (pushnumint's), the same one value returned */
++  StkId o = L->ci->func + 1;
++  if (o < L->top) {
++    if (ttisinteger(o)) {
++      L->top = o + 1;
++      return 1;
++    }
++    if (ttisfloat(o)) {
++      lua_Number f = l_mathop(floor)(fltvalue(o));
++      lua_Integer n;
++      if (lua_numbertointeger(f, &n)) { setivalue(o, n); }
++      else { setfltvalue(o, f); }
++      L->top = o + 1;
++      return 1;
++    }
++  }
++#endif
+   if (lua_isinteger(L, 1))
+     lua_settop(L, 1);  /* integer is its own floor */
+   else {
 diff --git a/third_party/lua/lobject.h b/third_party/lua/lobject.h
 index 2408861..b53c82f 100644
 --- a/third_party/lua/lobject.h
@@ -303,10 +343,65 @@ index edf9eb8..16b5625 100644
    cl = luaF_newLclosure(L, LoadByte(&S));
    setclLvalue(L, L->top, cl);
 diff --git a/third_party/lua/lvm.c b/third_party/lua/lvm.c
-index cc43d87..36255a8 100644
+index cc43d87..1b38363 100644
 --- a/third_party/lua/lvm.c
 +++ b/third_party/lua/lvm.c
-@@ -762,9 +762,37 @@ void luaV_finishOp (lua_State *L) {
+@@ -315,7 +315,12 @@ static int LEintfloat (lua_Integer i, lua_Number f) {
+ /*
+ ** Return 'l < r', for numbers.
+ */
+-static int LTnum (const TValue *l, const TValue *r) {
++#if defined(LUA_NUM_COMPARE)
++#define l_numcmp static inline __attribute__((always_inline)) int   /* in line in the VM's OP_LT/OP_LE */
++#else
++#define l_numcmp static int
++#endif
++l_numcmp LTnum (const TValue *l, const TValue *r) {
+   if (ttisinteger(l)) {
+     lua_Integer li = ivalue(l);
+     if (ttisinteger(r))
+@@ -338,7 +343,7 @@ static int LTnum (const TValue *l, const TValue *r) {
+ /*
+ ** Return 'l <= r', for numbers.
+ */
+-static int LEnum (const TValue *l, const TValue *r) {
++l_numcmp LEnum (const TValue *l, const TValue *r) {
+   if (ttisinteger(l)) {
+     lua_Integer li = ivalue(l);
+     if (ttisinteger(r))
+@@ -556,6 +561,16 @@ lua_Integer luaV_div (lua_State *L, lua_Integer m, lua_Integer n) {
+     return intop(-, 0, m);   /* n==-1; avoid overflow with 0x80000...//-1 */
+   }
+   else {
++#if defined(LUA_INT32_DIV)
++    /* both in 32 bits: the ARM's divide, not libgcc's 64-bit one (the
++       special cases, -1 and 0, are above) */
++    if (m == (int32_t)m && n == (int32_t)n) {
++      int32_t a = (int32_t)m, b = (int32_t)n, q = a / b;
++      if ((a ^ b) < 0 && a % b != 0)
++        q -= 1;
++      return q;
++    }
++#endif
+     lua_Integer q = m / n;  /* perform C division */
+     if ((m ^ n) < 0 && m % n != 0)  /* 'm/n' would be negative non-integer? */
+       q -= 1;  /* correct result for different rounding */
+@@ -576,6 +591,14 @@ lua_Integer luaV_mod (lua_State *L, lua_Integer m, lua_Integer n) {
+     return 0;   /* m % -1 == 0; avoid overflow with 0x80000...%-1 */
+   }
+   else {
++#if defined(LUA_INT32_DIV)
++    if (m == (int32_t)m && n == (int32_t)n) {    /* as luaV_div */
++      int32_t a = (int32_t)m, b = (int32_t)n, r = a % b;
++      if (r != 0 && (a ^ b) < 0)
++        r += b;
++      return r;
++    }
++#endif
+     lua_Integer r = m % n;
+     if (r != 0 && (m ^ n) < 0)  /* 'm/n' would be non-integer negative? */
+       r += n;  /* correct result for different rounding */
+@@ -762,9 +785,37 @@ void luaV_finishOp (lua_State *L) {
    lua_assert(base <= L->top && L->top < L->stack + L->stacksize); \
  }
  
@@ -344,7 +439,7 @@ index cc43d87..36255a8 100644
  
  
  /*
-@@ -790,11 +818,63 @@ void luaV_execute (lua_State *L) {
+@@ -790,11 +841,63 @@ void luaV_execute (lua_State *L) {
    StkId base;
    ci->callstatus |= CIST_FRESH;  /* fresh invocation of 'luaV_execute" */
   newframe:  /* reentry point when frame changes (call/return) */
@@ -408,7 +503,7 @@ index cc43d87..36255a8 100644
    for (;;) {
      Instruction i;
      StkId ra;
-@@ -1078,6 +1158,7 @@ void luaV_execute (lua_State *L) {
+@@ -1078,20 +1181,76 @@ void luaV_execute (lua_State *L) {
          vmbreak;
        }
        vmcase(OP_JMP) {
@@ -416,7 +511,84 @@ index cc43d87..36255a8 100644
          dojump(ci, i, 0);
          vmbreak;
        }
-@@ -1188,6 +1269,7 @@ void luaV_execute (lua_State *L) {
+       vmcase(OP_EQ) {
+         TValue *rb = RKB(i);
+         TValue *rc = RKC(i);
++#if defined(LUA_NUM_COMPARE)
++        /* values of one simple type compared here, not in a call to
++           luaV_equalobj; tables, userdata and two kinds of number go there
++           (metamethods; 1 == 1.0) */
++        int res;
++        if (ttisinteger(rb) && ttisinteger(rc))
++          res = (ivalue(rb) == ivalue(rc));
++        else if (ttisfloat(rb) && ttisfloat(rc))
++          res = luai_numeq(fltvalue(rb), fltvalue(rc));
++        else if (ttisshrstring(rb) && ttisshrstring(rc))
++          res = eqshrstr(tsvalue(rb), tsvalue(rc));
++        else if (ttisnil(rb) || ttisnil(rc))
++          res = (ttisnil(rb) && ttisnil(rc));
++        else if (ttisboolean(rb) && ttisboolean(rc))
++          res = (bvalue(rb) == bvalue(rc));
++        else
++          Protect(res = luaV_equalobj(L, rb, rc));
++        if (res != GETARG_A(i))
++          ci->u.l.savedpc++;
++        else
++          donextjump(ci);
++#else
+         Protect(
+           if (luaV_equalobj(L, rb, rc) != GETARG_A(i))
+             ci->u.l.savedpc++;
+           else
+             donextjump(ci);
+         )
++#endif
+         vmbreak;
+       }
++#if defined(LUA_NUM_COMPARE)
++      /* two numbers compared here, as Lua 5.4 does, not in a call to
++         luaV_lessthan (5 % of a heavy cart's time on the PC) */
++      vmcase(OP_LT) {
++        TValue *rb = RKB(i);
++        TValue *rc = RKC(i);
++        int res;
++        if (ttisnumber(rb) && ttisnumber(rc))
++          res = LTnum(rb, rc);
++        else
++          Protect(res = luaV_lessthan(L, rb, rc));
++        if (res != GETARG_A(i))
++          ci->u.l.savedpc++;
++        else
++          donextjump(ci);
++        vmbreak;
++      }
++      vmcase(OP_LE) {
++        TValue *rb = RKB(i);
++        TValue *rc = RKC(i);
++        int res;
++        if (ttisnumber(rb) && ttisnumber(rc))
++          res = LEnum(rb, rc);
++        else
++          Protect(res = luaV_lessequal(L, rb, rc));
++        if (res != GETARG_A(i))
++          ci->u.l.savedpc++;
++        else
++          donextjump(ci);
++        vmbreak;
++      }
++#else
+       vmcase(OP_LT) {
+         Protect(
+           if (luaV_lessthan(L, RKB(i), RKC(i)) != GETARG_A(i))
+@@ -1110,6 +1269,7 @@ void luaV_execute (lua_State *L) {
+         )
+         vmbreak;
+       }
++#endif
+       vmcase(OP_TEST) {
+         if (GETARG_C(i) ? l_isfalse(ra) : !l_isfalse(ra))
+             ci->u.l.savedpc++;
+@@ -1188,6 +1348,7 @@ void luaV_execute (lua_State *L) {
          }
        }
        vmcase(OP_FORLOOP) {
@@ -424,7 +596,7 @@ index cc43d87..36255a8 100644
          if (ttisinteger(ra)) {  /* integer loop? */
            lua_Integer step = ivalue(ra + 2);
            lua_Integer idx = intop(+, ivalue(ra), step); /* increment index */
-@@ -1254,6 +1336,7 @@ void luaV_execute (lua_State *L) {
+@@ -1254,6 +1415,7 @@ void luaV_execute (lua_State *L) {
        }
        vmcase(OP_TFORLOOP) {
          l_tforloop:
@@ -508,11 +680,16 @@ index 6d48a72..b5bdafe 100644
              core->data->error(core->data->data, lua_tostring(vm, -1));
              return false;
 diff --git a/third_party/tic80/src/api/luaapi.c b/third_party/tic80/src/api/luaapi.c
-index 0d8b6b9..f885365 100644
+index 0d8b6b9..d158a7e 100644
 --- a/third_party/tic80/src/api/luaapi.c
 +++ b/third_party/tic80/src/api/luaapi.c
-@@ -28,6 +28,13 @@
+@@ -26,13 +26,48 @@
+ #include <lua.h>
+ #include <lauxlib.h>
  #include <lualib.h>
++#if defined(LUA_TIC_FAST)
++#include "lstate.h"     // an argument read where the stack has it (getLuaNumber)
++#endif
  #include <ctype.h>
  
 +#if defined(TIC_INPUT_USAGE)
@@ -524,8 +701,65 @@ index 0d8b6b9..f885365 100644
 +
  extern bool parse_note(const char* noteStr, s32* note, s32* octave);
  
++#if defined(LUA_TIC_FAST)
++// (s32)lua_tonumber() sent an integer through a double and back, a dozen
++// calls an argument: the same value read in place -- an integer that fits
++// in 32 bits is itself, a float is cut as C cuts it, anything else goes
++// lua_tonumber's way (index2addr's argument: func + index). One copy, not
++// one in line at each of the 152 reads: 10 KB less code, the ITCM's room;
++// port/tic80_core.ld puts it there
++static __attribute__((noinline, noclone)) s32 argS32(lua_State* lua, s32 index)
++{
++    const TValue* o = lua->ci->func + index;
++    if(index > 0 && o < lua->top)
++    {
++        if(ttisinteger(o) && ivalue(o) == (lua_Integer)(s32)ivalue(o))
++            return (s32)ivalue(o);
++        if(ttisfloat(o))
++            return (s32)fltvalue(o);
++    }
++    return (s32)lua_tonumber(lua, index);
++}
++#endif
++
  static inline s32 getLuaNumber(lua_State* lua, s32 index)
-@@ -707,6 +714,9 @@ static s32 lua_clip(lua_State* lua)
+ {
++#if defined(LUA_TIC_FAST)
++    return argS32(lua, index);
++#else
+     return (s32)lua_tonumber(lua, index);
++#endif
+ }
+ 
+ // The packed fill color uses the whole 32-bit range; an s32 intermediate would
+@@ -49,10 +84,26 @@ static void registerLuaFunction(tic_core* core, lua_CFunction func, const char*
+     lua_setglobal(core->currentVM, name);
+ }
+ 
++#if defined(LUA_TIC_FAST)
++// the C closure's first upvalue read in place: registerLuaFunction's light
++// userdata (lua_touserdata(lua_upvalueindex(1)) gives the same); one copy
++static __attribute__((noinline, noclone)) tic_core* argCore(lua_State* lua)
++{
++    const TValue* f = lua->ci->func;
++    if(ttisCclosure(f) && clCvalue(f)->nupvalues >= 1 && ttislightuserdata(&clCvalue(f)->upvalue[0]))
++        return pvalue(&clCvalue(f)->upvalue[0]);
++    return lua_touserdata(lua, lua_upvalueindex(1));
++}
++#endif
++
+ static tic_core* getLuaCore(lua_State* lua)
+ {
++#if defined(LUA_TIC_FAST)
++    return argCore(lua);
++#else
+     tic_core* core = lua_touserdata(lua, lua_upvalueindex(1));
+     return core;
++#endif
+ }
+ 
+ static s32 lua_peek(lua_State* lua)
+@@ -707,6 +758,9 @@ static s32 lua_clip(lua_State* lua)
  
  static s32 lua_btnp(lua_State* lua)
  {
@@ -535,7 +769,7 @@ index 0d8b6b9..f885365 100644
      tic_core* core = getLuaCore(lua);
      tic_mem* tic = (tic_mem*)core;
  
-@@ -766,6 +776,9 @@ static s32 lua_btnr(lua_State* lua)
+@@ -766,6 +820,9 @@ static s32 lua_btnr(lua_State* lua)
  
  static s32 lua_btn(lua_State* lua)
  {
@@ -545,7 +779,7 @@ index 0d8b6b9..f885365 100644
      tic_core* core = getLuaCore(lua);
      tic_mem* tic = (tic_mem*)core;
  
-@@ -1242,6 +1255,9 @@ static s32 lua_reset(lua_State* lua)
+@@ -1242,6 +1299,9 @@ static s32 lua_reset(lua_State* lua)
  
  static s32 lua_key(lua_State* lua)
  {
@@ -555,7 +789,7 @@ index 0d8b6b9..f885365 100644
      tic_core* core = getLuaCore(lua);
      tic_mem* tic = &core->memory;
  
-@@ -1274,6 +1290,9 @@ static s32 lua_key(lua_State* lua)
+@@ -1274,6 +1334,9 @@ static s32 lua_key(lua_State* lua)
  
  static s32 lua_keyp(lua_State* lua)
  {
@@ -565,7 +799,7 @@ index 0d8b6b9..f885365 100644
      tic_core* core = getLuaCore(lua);
      tic_mem* tic = &core->memory;
  
-@@ -1616,6 +1635,9 @@ static s32 lua_exit(lua_State* lua)
+@@ -1616,6 +1679,9 @@ static s32 lua_exit(lua_State* lua)
  
  static s32 lua_mouse(lua_State* lua)
  {

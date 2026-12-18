@@ -63,7 +63,8 @@ SECTIONS
               .text.lua_btn .text.lua_btnp .text.lua_key .text.lua_rect .text.lua_rectb
               .text.lua_line .text.lua_circ .text.lua_circb .text.lua_elli .text.lua_tri
               .text.lua_cls .text.lua_print .text.lua_peek .text.lua_poke .text.lua_time
-              .text.lua_sfx .text.lua_fget .text.lua_fset .text.lua_clip)
+              .text.lua_sfx .text.lua_fget .text.lua_fset .text.lua_clip
+              .text.argS32 .text.argCore)
     *draw.o(.text.drawTile .text.tic_api_spr .text.tic_api_map .text.tic_api_pix
             .text.tic_api_rect .text.tic_api_rectb .text.tic_api_cls .text.drawHLine
             .text.drawHLineFill .text.drawLine .text.tic_api_line .text.tic_api_circ

@@ -26,6 +26,9 @@
 #include <lua.h>
 #include <lauxlib.h>
 #include <lualib.h>
+#if defined(LUA_TIC_FAST)
+#include "lstate.h"     // an argument read where the stack has it (getLuaNumber)
+#endif
 #include <ctype.h>
 
 #if defined(TIC_INPUT_USAGE)
@@ -37,9 +40,34 @@ u32 tic_input_used;
 
 extern bool parse_note(const char* noteStr, s32* note, s32* octave);
 
+#if defined(LUA_TIC_FAST)
+// (s32)lua_tonumber() sent an integer through a double and back, a dozen
+// calls an argument: the same value read in place -- an integer that fits
+// in 32 bits is itself, a float is cut as C cuts it, anything else goes
+// lua_tonumber's way (index2addr's argument: func + index). One copy, not
+// one in line at each of the 152 reads: 10 KB less code, the ITCM's room;
+// port/tic80_core.ld puts it there
+static __attribute__((noinline, noclone)) s32 argS32(lua_State* lua, s32 index)
+{
+    const TValue* o = lua->ci->func + index;
+    if(index > 0 && o < lua->top)
+    {
+        if(ttisinteger(o) && ivalue(o) == (lua_Integer)(s32)ivalue(o))
+            return (s32)ivalue(o);
+        if(ttisfloat(o))
+            return (s32)fltvalue(o);
+    }
+    return (s32)lua_tonumber(lua, index);
+}
+#endif
+
 static inline s32 getLuaNumber(lua_State* lua, s32 index)
 {
+#if defined(LUA_TIC_FAST)
+    return argS32(lua, index);
+#else
     return (s32)lua_tonumber(lua, index);
+#endif
 }
 
 // The packed fill color uses the whole 32-bit range; an s32 intermediate would
@@ -56,10 +84,26 @@ static void registerLuaFunction(tic_core* core, lua_CFunction func, const char* 
     lua_setglobal(core->currentVM, name);
 }
 
+#if defined(LUA_TIC_FAST)
+// the C closure's first upvalue read in place: registerLuaFunction's light
+// userdata (lua_touserdata(lua_upvalueindex(1)) gives the same); one copy
+static __attribute__((noinline, noclone)) tic_core* argCore(lua_State* lua)
+{
+    const TValue* f = lua->ci->func;
+    if(ttisCclosure(f) && clCvalue(f)->nupvalues >= 1 && ttislightuserdata(&clCvalue(f)->upvalue[0]))
+        return pvalue(&clCvalue(f)->upvalue[0]);
+    return lua_touserdata(lua, lua_upvalueindex(1));
+}
+#endif
+
 static tic_core* getLuaCore(lua_State* lua)
 {
+#if defined(LUA_TIC_FAST)
+    return argCore(lua);
+#else
     tic_core* core = lua_touserdata(lua, lua_upvalueindex(1));
     return core;
+#endif
 }
 
 static s32 lua_peek(lua_State* lua)
