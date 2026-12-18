@@ -510,6 +510,73 @@ static void drawTilePairsOriented(tic_core* core, const u8* ptr, u32 offset, u32
     }
 }
 
+#if defined(TIC_TILE32)
+// A 4bpp tile drawn a row at a time: a row is 8 pixels, 4 bytes, one 32-bit
+// word on both sides with pixel k in nibble k (little endian), so a row is
+// one load, one store under a mask of its opaque nibbles. Flips: a
+// horizontal one reverses the nibbles, a vertical one the rows. Only for the
+// usual palette, the identity with some colors transparent (a cart that
+// remaps colors with poke4 at 0x3FF0 takes the pair path below): a
+// transparent color's nibbles are found 8 at a time.
+static DRAW_ALWAYS_INLINE u32 rowLoad(const u8* p)
+{
+    u32 v;
+    memcpy(&v, p, sizeof v);
+    return v;
+}
+
+static DRAW_ALWAYS_INLINE void rowStore(u8* p, u32 v)
+{
+    memcpy(p, &v, sizeof v);
+}
+
+static bool drawTile4Rows(tic_core* core, const u8* ptr, u32 offset, const u8* mapping, u32 orientation,
+                          s32 x, s32 y, s32 sy, s32 ey)
+{
+    u32 keys = 0;
+
+    for(u32 i = 0; i < TIC_PALETTE_SIZE; i++)
+    {
+        if(mapping[i] == TRANSPARENT_COLOR)
+            keys |= 1u << i;
+        else if(mapping[i] != i)
+            return false;
+    }
+
+    const u8* src = ptr + (offset >> 1);
+    u8* dst = screenData(core) + ((u32)(y * TIC80_WIDTH + x) >> 1);
+
+    for(s32 py = sy; py < ey; py++, dst += TIC80_WIDTH / 2)
+    {
+        s32 row = orientation & 2 ? TIC_SPRITESIZE - 1 - py : py;
+        u32 s = rowLoad(src + row * (TIC_SPRITESIZE / 2));
+
+        if(orientation & 1)
+        {
+            s = __builtin_bswap32(s);
+            s = ((s >> 4) & 0x0f0f0f0fu) | ((s & 0x0f0f0f0fu) << 4);
+        }
+
+        u32 keep = 0x11111111u;
+
+        for(u32 k = keys; k; k &= k - 1)
+        {
+            u32 d = s ^ ((u32)__builtin_ctz(k) * 0x11111111u);
+            keep &= (d | d >> 1 | d >> 2 | d >> 3);
+        }
+
+        u32 v = s, m = (keep & 0x11111111u) * 0xfu;
+
+        if(m == 0xffffffffu)
+            rowStore(dst, v);
+        else if(m)
+            rowStore(dst, (rowLoad(dst) & ~m) | (v & m));
+    }
+
+    return true;
+}
+#endif
+
 // clang-format off
 #define DRAW_TILE_BODY(X, Y) do {\
     for(s32 py=sy; py < ey; py++, y++) \
@@ -569,6 +636,15 @@ static void drawTile(tic_core* core, tic_tileptr* tile, s32 x, s32 y, u8* mappin
         const s32 destX = x;
         y += sy;
         x += sx;
+
+#if defined(TIC_TILE32)
+        // whole rows of a 4bpp tile, not rotated: a word a row
+        if((destX & 1) == 0 && is4bpp && orientation < 4 && (offset & 1) == 0 && sx == 0 && ex == TIC_SPRITESIZE)
+        {
+            if(drawTile4Rows(core, ptr, offset, mapping, orientation, x, y, sy, ey))
+                return;
+        }
+#endif
 
         if((destX & 1) == 0 && (is4bpp || is2bpp || is1bpp))
         {
