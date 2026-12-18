@@ -2,7 +2,7 @@
 
      build/ticrun CART.tic [--frames N] [--shot F[,F...]] [--out DIR]
                            [--wav FILE] [--press F:BUTTONS[,F:BUTTONS...]]
-                           [--heap-cap BYTES] [--dump-bank FILE]
+                           [--heap-cap BYTES] [--console-heap] [--dump-bank FILE]
 
    Runs a cart for N frames (default 300) at a fixed clock -- time() moves
    1000/60 ms a frame, so every run of the same cart and presses gives the
@@ -16,7 +16,12 @@
    At the end it prints the memory: the engine's structures and the most
    the heap held at once (malloc is wrapped: -Wl,--wrap), which is what
    has to fit in the console's RAM. --heap-cap makes allocations past it
-   fail, as on the console when its heap is full. --dump-bank writes bank 0
+   fail, as on the console when its heap is full; but a cap counts bytes
+   only. --console-heap runs the console's own heap instead (port/tic_heap.c,
+   host/console_heap.c: TLSF in pools of the console's sizes, 540, 100 and
+   48 KB), so a cart that finds no room for one block in a fragmented heap
+   fails here as there (Deadly Skeltons: 494 KB was enough capped, not 688
+   in pools). The PC build must be 32-bit (M32=1). --dump-bank writes bank 0
    as the engine loaded it (tools/tic_prep.py's bank image is checked so). */
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,11 +61,43 @@ static void count_add(void *p)
 }
 static void count_sub(void *p) { if (p) heap_now -= malloc_usable_size(p); }
 
-void *__wrap_malloc(size_t n) { if (over_cap(n)) return NULL; void *p = __real_malloc(n); count_add(p); return p; }
-void *__wrap_calloc(size_t n, size_t m) { if (over_cap(n * m)) return NULL; void *p = __real_calloc(n, m); count_add(p); return p; }
-void __wrap_free(void *p) { count_sub(p); __real_free(p); }
+/* --console-heap: the console's own heap (host/console_heap.c) in pools of
+   the console's sizes, instead of the PC's with a cap */
+void *th_malloc(size_t n);
+void *th_calloc(size_t n, size_t m);
+void *th_realloc(void *p, size_t n);
+void th_free(void *p);
+bool tic_heap_init(void *mem, size_t size);
+bool tic_heap_add(void *mem, size_t size);
+void tic_heap_stats(size_t *size, size_t *used, size_t *peak);
+extern volatile uint32_t tic_heap_fails;
+static int console_heap;
+
+void *__wrap_malloc(size_t n)
+{
+    if (console_heap) { heap_allocs++; return th_malloc(n); }
+    if (over_cap(n)) return NULL;
+    void *p = __real_malloc(n);
+    count_add(p);
+    return p;
+}
+void *__wrap_calloc(size_t n, size_t m)
+{
+    if (console_heap) { heap_allocs++; return th_calloc(n, m); }
+    if (over_cap(n * m)) return NULL;
+    void *p = __real_calloc(n, m);
+    count_add(p);
+    return p;
+}
+void __wrap_free(void *p)
+{
+    if (console_heap) { th_free(p); return; }
+    count_sub(p);
+    __real_free(p);
+}
 void *__wrap_realloc(void *p, size_t n)
 {
+    if (console_heap) { heap_allocs++; return th_realloc(p, n); }
     size_t old = p ? malloc_usable_size(p) : 0;
     if (n > old && over_cap(n - old)) return NULL;
     count_sub(p);
@@ -189,6 +226,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--out") && i + 1 < argc) outdir = argv[++i];
         else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav = argv[++i];
         else if (!strcmp(argv[i], "--heap-cap") && i + 1 < argc) heap_cap = (size_t)strtoul(argv[++i], NULL, 0);
+        else if (!strcmp(argv[i], "--console-heap")) console_heap = 1;
         else if (!strcmp(argv[i], "--dump-bank") && i + 1 < argc) dump_bank = argv[++i];
         else if (!strcmp(argv[i], "--press") && i + 1 < argc) npress = parse_presses(argv[++i], presses, 64);
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc) {
@@ -208,6 +246,18 @@ int main(int argc, char **argv)
     fseek(f, 0, SEEK_END);
     long size = ftell(f);
     fseek(f, 0, SEEK_SET);
+    if (console_heap) {
+        /* RAM_EMU's block, DTCM's and the AHB part, as the console has them
+           (gwemu: 540 KB + 100 KB + 48 KB), each 4 KB aligned */
+        static const size_t sz[3] = {540 * 1024, 100 * 1024, 48 * 1024};
+        for (int k = 0; k < 3; k++) {
+            uintptr_t a = ((uintptr_t)__real_malloc(sz[k] + 4096) + 4095) & ~(uintptr_t)4095;
+            if (!(k == 0 ? tic_heap_init((void *)a, sz[k]) : tic_heap_add((void *)a, sz[k]))) {
+                fprintf(stderr, "console heap: pool %d refused\n", k);
+                return 1;
+            }
+        }
+    }
     /* outside the counted heap: the console reads the cart where the
        firmware maps it, from the flash, not from its heap */
     void *data = __real_malloc((size_t)size);
@@ -261,6 +311,12 @@ int main(int argc, char **argv)
     }
     if (w) { fseek(w, 0, SEEK_SET); wav_header(w, wav_samples); fclose(w); }
 
+    if (console_heap) {
+        size_t hs, hu, hp;
+        tic_heap_stats(&hs, &hu, &hp);
+        heap_peak = hp;
+        heap_refused = tic_heap_fails;
+    }
     fprintf(stderr, "memory: tic_core %zu B, tic_mem %zu B (cart %zu, ram %zu); "
             "created %zu B; heap peak %zu B in %zu allocations; %zu refused\n",
             sizeof(tic_core), sizeof(tic_mem), sizeof(tic_cartridge), sizeof(tic_ram),
