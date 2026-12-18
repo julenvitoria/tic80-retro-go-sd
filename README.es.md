@@ -74,7 +74,7 @@ tic80.com, probados.
 - **Memoria:** unos 630 KB para el motor (160 KB de ellos) y los datos de Lua
   del cartucho. La mayoría caben; uno que guarde más datos se para con "not
   enough memory" (le pasa a la demo grande `quest` de TIC-80). De los 30 más
-  jugados de tic80.com van 17 y 6 se quedan sin memoria
+  jugados de tic80.com van 20 y 7 se quedan sin memoria
   ([docs/cartuchos.md](docs/cartuchos.md)).
 - No hay: teclado ni ratón, el editor, `fft()`/`vqt()` (leen silencio).
 
