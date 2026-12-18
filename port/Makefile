@@ -66,6 +66,13 @@ include $(GNW_CORE_SDK)/Makefile
 
 $(BUILD_DIR)/gw_core_bridge.o $(BUILD_DIR)/gw_core_i18n.o: GLUE =
 
+# the objects made again when the flags change (the SDK's rules do not see
+# them: a define added to the flags left the objects that did not change as
+# they were, and an incremental build was not the clean one)
+FLAGS_STAMP := $(BUILD_DIR)/flags
+$(shell mkdir -p $(BUILD_DIR); echo '$(CC) $(CFLAGS) $(CORE_LDSCRIPT)' | cmp -s - $(FLAGS_STAMP) || echo '$(CC) $(CFLAGS) $(CORE_LDSCRIPT)' > $(FLAGS_STAMP))
+$(C_OBJECTS) $(BRIDGE_OBJECTS) $(ASM_OBJECTS): $(FLAGS_STAMP)
+
 PACKED_BIN := tic80.bin
 PAD_LOGO := assets/pad.png
 HEADER_LOGO := assets/header.png

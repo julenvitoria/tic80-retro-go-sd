@@ -636,8 +636,8 @@ void tic_core_pause(tic_mem* memory)
 {
     tic_core* core = (tic_core*)memory;
 
-    memcpy(&core->pause.state, &core->state, sizeof(tic_core_state_data));
 #if !defined(TIC_CORE_NO_PAUSE_RAM)
+    memcpy(&core->pause.state, &core->state, sizeof(tic_core_state_data));
     memcpy(&core->pause.ram, memory->ram, sizeof(tic_ram));
 #endif
     core->pause.input = memory->input.data;
@@ -655,8 +655,8 @@ void tic_core_resume(tic_mem* memory)
 
     if(core->data)
     {
-        memcpy(&core->state, &core->pause.state, sizeof(tic_core_state_data));
 #if !defined(TIC_CORE_NO_PAUSE_RAM)
+        memcpy(&core->state, &core->pause.state, sizeof(tic_core_state_data));
         memcpy(memory->ram, &core->pause.ram, sizeof(tic_ram));
 #endif
         core->data->start = core->pause.time.start + core->data->counter(core->data->data) - core->pause.time.paused;

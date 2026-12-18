@@ -218,10 +218,11 @@ typedef struct
 
     struct
     {
-        tic_core_state_data state;
 #if !defined(TIC_CORE_NO_PAUSE_RAM)
-        // the studio's pause keeps the RAM; a build without the studio
-        // need not (TIC_CORE_NO_PAUSE_RAM): pause then keeps the RAM as it is
+        // the studio's pause keeps the state and the RAM; a build without
+        // the studio need not (TIC_CORE_NO_PAUSE_RAM: 20 KB and 96 KB):
+        // pause then keeps them as they are
+        tic_core_state_data state;
         tic_ram ram;
 #endif
         u8 input;

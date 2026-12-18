@@ -48,7 +48,8 @@ build is checked against frame by frame. patches/tic80-console.patch:
   a cart is kept in memory (upstream: 8 banks, 512 KB of code, 256 KB of
   WASM -- 1.4 MB); chunks of banks not kept are skipped as the cart loads,
   sync() with such a bank does nothing.
-- TIC_CORE_NO_PAUSE_RAM: no second copy of the RAM for the studio's pause.
+- TIC_CORE_NO_PAUSE_RAM: no second copy of the RAM (96 KB) nor of the
+  engine's state (20 KB) for the studio's pause.
 - TIC_LAZY_ZBUFFER / TIC_ZBUFFER_FLOAT: ttri()'s depth buffer (261 KB of
   doubles) allocated when a cart first draws with depth, and in floats.
 - TIC_BLIT_ROWS: the picture composed a row at a time, each row handed to

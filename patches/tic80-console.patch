@@ -408,7 +408,7 @@ index 98c1a80..873a1f4 100644
 +}
 +#endif
 diff --git a/third_party/tic80/src/core/core.c b/third_party/tic80/src/core/core.c
-index 8c89ce9..ccb1d79 100644
+index 8c89ce9..3c1cb9b 100644
 --- a/third_party/tic80/src/core/core.c
 +++ b/third_party/tic80/src/core/core.c
 @@ -30,6 +30,9 @@
@@ -528,21 +528,23 @@ index 8c89ce9..ccb1d79 100644
  }
  
  static void tic_close_current_vm(tic_core* core)
-@@ -574,7 +637,9 @@ void tic_core_pause(tic_mem* memory)
+@@ -573,8 +636,10 @@ void tic_core_pause(tic_mem* memory)
+ {
      tic_core* core = (tic_core*)memory;
  
-     memcpy(&core->pause.state, &core->state, sizeof(tic_core_state_data));
 +#if !defined(TIC_CORE_NO_PAUSE_RAM)
+     memcpy(&core->pause.state, &core->state, sizeof(tic_core_state_data));
      memcpy(&core->pause.ram, memory->ram, sizeof(tic_ram));
 +#endif
      core->pause.input = memory->input.data;
  
      if(core->data)
-@@ -591,7 +656,9 @@ void tic_core_resume(tic_mem* memory)
+@@ -590,8 +655,10 @@ void tic_core_resume(tic_mem* memory)
+ 
      if(core->data)
      {
-         memcpy(&core->state, &core->pause.state, sizeof(tic_core_state_data));
 +#if !defined(TIC_CORE_NO_PAUSE_RAM)
+         memcpy(&core->state, &core->pause.state, sizeof(tic_core_state_data));
          memcpy(memory->ram, &core->pause.ram, sizeof(tic_ram));
 +#endif
          core->data->start = core->pause.time.start + core->data->counter(core->data->data) - core->pause.time.paused;
@@ -637,22 +639,24 @@ index 8c89ce9..ccb1d79 100644
      blip_set_rates(core->blip.left, CLOCKRATE, samplerate);
      blip_set_rates(core->blip.right, CLOCKRATE, samplerate);
 diff --git a/third_party/tic80/src/core/core.h b/third_party/tic80/src/core/core.h
-index ad52308..bc97d31 100644
+index ad52308..f8af972 100644
 --- a/third_party/tic80/src/core/core.h
 +++ b/third_party/tic80/src/core/core.h
-@@ -219,7 +219,11 @@ typedef struct
+@@ -218,8 +218,13 @@ typedef struct
+ 
      struct
      {
-         tic_core_state_data state;
 +#if !defined(TIC_CORE_NO_PAUSE_RAM)
-+        // the studio's pause keeps the RAM; a build without the studio
-+        // need not (TIC_CORE_NO_PAUSE_RAM): pause then keeps the RAM as it is
++        // the studio's pause keeps the state and the RAM; a build without
++        // the studio need not (TIC_CORE_NO_PAUSE_RAM: 20 KB and 96 KB):
++        // pause then keeps them as they are
+         tic_core_state_data state;
          tic_ram ram;
 +#endif
          u8 input;
  
          struct
-@@ -242,6 +246,11 @@ typedef struct
+@@ -242,6 +247,11 @@ typedef struct
  
  } tic_core;
  
