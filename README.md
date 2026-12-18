@@ -66,7 +66,7 @@ A cart played with the mouse gets a pointer: the D-pad moves it (faster
 the longer it is held), A is the left button and B the right. It comes by
 itself when the cart asks for the mouse and not for buttons (or says
 `-- input: mouse`), and goes when it asks for buttons and not the mouse;
-the pause menu's **Mouse** forces it on or off (kept).
+the pause menu's **Mouse** forces it on or off (kept for that cart).
 
 ## What a cart can count on
 

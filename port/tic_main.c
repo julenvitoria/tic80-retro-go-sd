@@ -170,9 +170,10 @@ static void take_row(s32 row, const u32 *pixels)
    pointer is drawn over the frame, as TIC-80's own window draws it (the
    engine does not): an arrow for the system's cursors, or the sprite the
    cart chose for it (poke 0x3FFB), its colour 0 left out. */
-#define MOUSE_KEY "TicMouse"
 enum { MOUSE_AUTO, MOUSE_ON, MOUSE_OFF };
-static int mouse_setting;                   /* kept (odroid_settings) */
+static int mouse_setting;                   /* kept per cart: mouse_path */
+static char mouse_path[256];                /* /data/tic80/<cart>.cfg, one byte: the cart's setting
+                                               (the core's own settings made one cart's On every cart's) */
 static int mouse_x = TIC80_WIDTH / 2 * 16, mouse_y = TIC80_HEIGHT / 2 * 16;   /* in 1/16 pixels */
 static int mouse_speed;                     /* 1/16 pixels a frame */
 static void mouse_auto_frame(void);
@@ -268,8 +269,14 @@ static bool mouse_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event
     (void)repeat;
     if (event == ODROID_DIALOG_PREV) mouse_setting = (mouse_setting + 2) % 3;
     if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_ENTER) mouse_setting = (mouse_setting + 1) % 3;
-    if (event == ODROID_DIALOG_PREV || event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_ENTER)
-        odroid_settings_app_int32_set(MOUSE_KEY, mouse_setting);
+    if (event == ODROID_DIALOG_PREV || event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_ENTER) {
+        FILE *f = fopen(mouse_path, "wb");
+        if (f) {
+            uint8_t b = (uint8_t)mouse_setting;
+            fwrite(&b, 1, 1, f);
+            fclose(f);
+        }
+    }
     snprintf(option->value, 8, "%s", mouse_names[mouse_setting]);
     return false;
 }
@@ -468,6 +475,7 @@ static void set_paths(const char *rom)
     odroid_sdcard_mkdir("/data");
     odroid_sdcard_mkdir("/data/tic80");
     snprintf(pmem_path, sizeof pmem_path, "/data/tic80/%s.pmem", stem);
+    snprintf(mouse_path, sizeof mouse_path, "/data/tic80/%s.cfg", stem);
 }
 
 /* ------------------------------------------------------ firmware callbacks */
@@ -633,8 +641,15 @@ void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
     }
 
     audio_restart();
-    mouse_setting = (int)odroid_settings_app_int32_get(MOUSE_KEY, MOUSE_AUTO);
-    if (mouse_setting < MOUSE_AUTO || mouse_setting > MOUSE_OFF) mouse_setting = MOUSE_AUTO;
+    mouse_setting = MOUSE_AUTO;
+    {
+        FILE *f = fopen(mouse_path, "rb");
+        uint8_t b;
+        if (f) {
+            if (fread(&b, 1, 1, f) == 1 && b <= MOUSE_OFF) mouse_setting = b;
+            fclose(f);
+        }
+    }
     tic_stage = ST_RUNNING;
     common_emu_enable_dwt_cycles();
     uint32_t pmem_tick = HAL_GetTick();

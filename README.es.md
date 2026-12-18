@@ -68,7 +68,7 @@ Un cartucho que se juega con ratón tiene un puntero: la cruceta lo mueve
 (más rápido cuanto más rato se mantiene), A es el botón izquierdo y B el
 derecho. Aparece solo cuando el cartucho pide el ratón y no los botones (o
 dice `-- input: mouse`), y se va cuando pide los botones y no el ratón;
-**Mouse** en el menú de pausa lo fuerza a sí o a no (se guarda).
+**Mouse** en el menú de pausa lo fuerza a sí o a no (se guarda para ese cartucho).
 
 ## Con qué puede contar un cartucho
 
