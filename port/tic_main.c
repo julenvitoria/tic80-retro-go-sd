@@ -71,6 +71,7 @@ static bool exit_requested;
 static void fail(const char *what, const char *detail);
 extern void (*lua_wdog_hook)(void);
 static void wdog_cb(void) { wdog_refresh(); }
+extern ptrdiff_t (*lua_gc_room)(void);
 
 /* ------------------------------------------------------------------- input */
 
@@ -615,6 +616,7 @@ void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
        0xAARRGGBB, what rgb565() takes (ARGB8888's bytes A, R, G, B read as
        0xBBGGRRAA: every colour came out blue) */
     lua_wdog_hook = wdog_cb;                 /* a long frame refreshes the watchdog (third_party/lua/lvm.c) */
+    lua_gc_room = tic_heap_room;             /* Lua's collector starts a cycle while the heap has room for it (lgc.c) */
     tic = tic_core_create(SAMPLE_RATE, TIC80_PIXEL_COLOR_BGRA8888);
     if (!tic) fail("out of memory", "for the engine");
     tic_cart_load(&tic->cart, data, (s32)size);

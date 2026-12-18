@@ -97,7 +97,21 @@ struct GCObject {
 /*
 ** Union of all Lua values
 */
-typedef union Value {
+/*
+** LUA_VALUE_ALIGN4: a Value at any multiple of 4. The console's ARM puts a
+** double or a 64-bit integer at a multiple of 8 in a structure, so a TValue
+** (8 bytes and a tag) took 16 bytes there: every slot of a table's array, of
+** the stack, of a node. A Cortex-M7 loads and stores both at a multiple of 4
+** (LDRD, VLDR), so packed at 4 they take 12: a quarter off the arrays and the
+** stack, an eighth off the nodes (28 bytes, not 32).
+*/
+#if defined(LUA_VALUE_ALIGN4)
+#define LUAI_VALUE_ATTR __attribute__((packed, aligned(4)))
+#else
+#define LUAI_VALUE_ATTR
+#endif
+
+typedef union LUAI_VALUE_ATTR Value {
   GCObject *gc;    /* collectable objects */
   void *p;         /* light userdata */
   int b;           /* booleans */

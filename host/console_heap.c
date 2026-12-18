@@ -9,3 +9,26 @@
 #define realloc th_realloc
 #define free th_free
 #include "../port/tic_heap.c"
+
+/* ticrun: what the pools hold, block by block -- used and free blocks, and
+   the used ones by size (how much of a full heap is the 4 bytes TLSF keeps
+   before every block, and how much is small objects) */
+struct th_census { size_t used_n, used_b, free_n, free_b, small_n, small_b; size_t by16[9]; };
+
+static void th_census_walk(void *ptr, size_t size, int used, void *user)
+{
+    (void)ptr;
+    struct th_census *c = user;
+    if (used) {
+        c->used_n++; c->used_b += size;
+        if (size <= 64) { c->small_n++; c->small_b += size; }
+        size_t k = size / 16; if (k > 8) k = 8;
+        c->by16[k]++;
+    } else { c->free_n++; c->free_b += size; }
+}
+
+void th_census(struct th_census *c)
+{
+    memset(c, 0, sizeof *c);
+    for (int k = 0; k < nregions; k++) tlsf_walk_pool(pools[k], th_census_walk, c);
+}

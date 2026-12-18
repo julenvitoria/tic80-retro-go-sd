@@ -36,19 +36,31 @@ ENGINE_DEFS := -DTIC_RUNTIME_STATIC -DTIC_BUILD_WITH_LUA -DLUA_COMPAT_5_2 -DTIC8
 # not 100. Lua keeps its 64-bit numbers: with LUA_32BITS TIC-80's own
 # pattern demo draws its dither masks wrong; but those that fit in 32 bits
 # go between integer and float through the FPU (TIC_FAST_I2D, src/glue.h).
+# VALUE4=1: Lua's values packed at 4 bytes, as the console has them (port/Makefile);
+# set before CART_DEFS, which := reads at once
+VALUE4 ?= 1
+GCROOM ?= 1
 CART_DEFS := -DTIC_CART_BANKS=1 -DTIC_CART_CODE_SIZE=65540 -DTIC_CART_BINARY_SIZE=4 -DTIC_CORE_NO_PAUSE_RAM -DTIC_LAZY_ZBUFFER -DTIC_ZBUFFER_FLOAT -DTIC_BLIT_ROWS \
-             -DTIC_CART_CODE_EXTERNAL -DTIC_CART_BANK_EXTERNAL -DTIC_BLIP_DIVISOR=30 -DTIC_FAST_I2D -DLUA_CODE_IN_PLACE -DLUA_JUMPTABLE -DTIC_INPUT_USAGE -DLUA_WDOG
+             -DTIC_CART_CODE_EXTERNAL -DTIC_CART_BANK_EXTERNAL -DTIC_BLIP_DIVISOR=30 -DTIC_FAST_I2D -DLUA_CODE_IN_PLACE -DLUA_JUMPTABLE -DTIC_INPUT_USAGE -DLUA_WDOG $(if $(filter 1,$(VALUE4)),-DLUA_VALUE_ALIGN4) $(if $(filter 1,$(GCROOM)),-DLUA_GC_ROOM)
 ifneq ($(FULL),1)
 ENGINE_DEFS += $(CART_DEFS)
 endif
 ENGINE_INC := -I$(T)/include -I$(T)/src -I$(L) -I$(B) -include src/glue.h
 
 # M32=1: a 32-bit build, whose memory figures are the console's (pointers
-# of 4 bytes, as on the ARM); needs gcc's 32-bit libraries
+# of 4 bytes, as on the ARM); needs gcc's 32-bit libraries. -malign-double:
+# the ARM puts a double and a 64-bit integer at a multiple of 8 in a
+# structure, i386 at 4 -- without it Lua's TValue is 12 bytes here and 16
+# there, a table's node 28 and 32, and this build undercounted the tables of
+# Dunkman and Deadly Skeltons by a quarter: they ran here and not there
 M32 ?= 0
-ARCH := $(if $(filter 1,$(M32)),-m32)
+ARCH := $(if $(filter 1,$(M32)),-m32 -malign-double)
 CFLAGS ?= -O2 -g
-ALL_CFLAGS := $(ARCH) $(CFLAGS) -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -std=gnu11 -Wall -Wno-unused-function -Wno-unused-variable $(ENGINE_DEFS) $(ENGINE_INC)
+# luai_makeseed: Lua mixes the time into its strings' hash seed, so two runs
+# of a cart freed its strings in another order and a heap that ran short did
+# so at another frame, or not; here the seed is fixed and a run repeats
+# (src/glue.h)
+ALL_CFLAGS := $(ARCH) $(CFLAGS) -DTICRUN_FIXED_SEED -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -std=gnu11 -Wall -Wno-unused-function -Wno-unused-variable $(ENGINE_DEFS) $(ENGINE_INC)
 
 OBJ := $(patsubst %.c,$(BUILD)/obj/%.o,$(ENGINE_SRC) $(LUA_SRC) $(BLIP_SRC) host/ticrun.c host/console_heap.c)
 

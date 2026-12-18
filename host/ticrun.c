@@ -2,7 +2,8 @@
 
      build/ticrun CART.tic [--frames N] [--shot F[,F...]] [--out DIR]
                            [--wav FILE] [--press F:BUTTONS[,F:BUTTONS...]]
-                           [--heap-cap BYTES] [--console-heap] [--dump-bank FILE]
+                           [--heap-cap BYTES] [--console-heap] [--pools A,B,C]
+                           [--big BYTES] [--dump-bank FILE]
 
    Runs a cart for N frames (default 300) at a fixed clock -- time() moves
    1000/60 ms a frame, so every run of the same cart and presses gives the
@@ -21,8 +22,12 @@
    host/console_heap.c: TLSF in pools of the console's sizes, 540, 100 and
    48 KB), so a cart that finds no room for one block in a fragmented heap
    fails here as there (Deadly Skeltons: 494 KB was enough capped, not 688
-   in pools). The PC build must be 32-bit (M32=1). --dump-bank writes bank 0
-   as the engine loaded it (tools/tic_prep.py's bank image is checked so). */
+   in pools). --pools sets the pools' sizes in KB (default 536,100,48, what
+   the console's log line "tic80: heap ..." says); a refusal prints the frame,
+   the size, and what was free then, in all and in each pool's largest
+   block; --big prints every allocation of at least that many bytes. The PC
+   build must be 32-bit (M32=1). --dump-bank writes bank 0 as the engine
+   loaded it (tools/tic_prep.py's bank image is checked so). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,12 +75,50 @@ void th_free(void *p);
 bool tic_heap_init(void *mem, size_t size);
 bool tic_heap_add(void *mem, size_t size);
 void tic_heap_stats(size_t *size, size_t *used, size_t *peak);
-extern volatile uint32_t tic_heap_fails;
+size_t tic_heap_largest_free(int k);
+int tic_heap_regions(void);
+ptrdiff_t tic_heap_room(void);
+#if defined(LUA_GC_ROOM)
+extern ptrdiff_t (*lua_gc_room)(void);
+#endif
+extern volatile uint32_t tic_heap_fails, tic_heap_fail_size, tic_heap_fail_free, tic_heap_fail_largest;
 static int console_heap;
+static uint64_t frame_no;
+static size_t big_alloc;                    /* --big: allocations this large are printed */
+static size_t pool_kb[3] = {536, 100, 48};  /* --pools */
+
+struct th_census { size_t used_n, used_b, free_n, free_b, small_n, small_b; size_t by16[9]; };
+void th_census(struct th_census *c);
+
+/* a refusal since the last call: when, how large, and what was free then */
+static void report_refusals(void)
+{
+    static uint32_t seen;
+    if (!console_heap || tic_heap_fails == seen) return;
+    size_t hs, hu, hp;
+    tic_heap_stats(&hs, &hu, &hp);
+    fprintf(stderr, "frame %llu: %u refused, the last %u B with %u B free (largest block %u B); now used %zu B, pools' largest:",
+            (unsigned long long)frame_no, (unsigned)(tic_heap_fails - seen), (unsigned)tic_heap_fail_size,
+            (unsigned)tic_heap_fail_free, (unsigned)tic_heap_fail_largest, hu);
+    for (int k = 0; k < tic_heap_regions(); k++) fprintf(stderr, " %zu", tic_heap_largest_free(k));
+    struct th_census c;
+    th_census(&c);
+    fprintf(stderr, "\n  blocks: %zu used (%zu B, %zu B of headers), of them %zu of <= 64 B (%zu B); %zu free (%zu B)\n  used by size (16 B steps, last >= 128):",
+            c.used_n, c.used_b, c.used_n * 4, c.small_n, c.small_b, c.free_n, c.free_b);
+    for (int k = 0; k < 9; k++) fprintf(stderr, " %zu", c.by16[k]);
+    fprintf(stderr, "\n");
+    seen = tic_heap_fails;
+}
+
+static void note_big(const char *what, size_t n, void *p)
+{
+    if (big_alloc && n >= big_alloc)
+        fprintf(stderr, "frame %llu: %s %zu B -> %s\n", (unsigned long long)frame_no, what, n, p ? "ok" : "REFUSED");
+}
 
 void *__wrap_malloc(size_t n)
 {
-    if (console_heap) { heap_allocs++; return th_malloc(n); }
+    if (console_heap) { heap_allocs++; void *p = th_malloc(n); note_big("malloc", n, p); return p; }
     if (over_cap(n)) return NULL;
     void *p = __real_malloc(n);
     count_add(p);
@@ -83,7 +126,7 @@ void *__wrap_malloc(size_t n)
 }
 void *__wrap_calloc(size_t n, size_t m)
 {
-    if (console_heap) { heap_allocs++; return th_calloc(n, m); }
+    if (console_heap) { heap_allocs++; void *p = th_calloc(n, m); note_big("calloc", n * m, p); return p; }
     if (over_cap(n * m)) return NULL;
     void *p = __real_calloc(n, m);
     count_add(p);
@@ -97,7 +140,7 @@ void __wrap_free(void *p)
 }
 void *__wrap_realloc(void *p, size_t n)
 {
-    if (console_heap) { heap_allocs++; return th_realloc(p, n); }
+    if (console_heap) { heap_allocs++; void *q = th_realloc(p, n); note_big("realloc", n, q); return q; }
     size_t old = p ? malloc_usable_size(p) : 0;
     if (n > old && over_cap(n - old)) return NULL;
     count_sub(p);
@@ -124,7 +167,6 @@ static void take_row(s32 row, const u32 *pixels)
 
 /* ------------------------------------------------------------------ clock */
 
-static uint64_t frame_no;
 static u64 counter(void *d) { (void)d; return frame_no * 1000 / 60; }
 static u64 freq(void *d) { (void)d; return 1000; }
 
@@ -227,6 +269,14 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav = argv[++i];
         else if (!strcmp(argv[i], "--heap-cap") && i + 1 < argc) heap_cap = (size_t)strtoul(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--console-heap")) console_heap = 1;
+        else if (!strcmp(argv[i], "--pools") && i + 1 < argc) {
+            char *s = argv[++i];
+            for (int k = 0; k < 3 && *s; k++) {
+                pool_kb[k] = strtoul(s, &s, 10);
+                if (*s == ',') s++;
+            }
+        }
+        else if (!strcmp(argv[i], "--big") && i + 1 < argc) big_alloc = (size_t)strtoul(argv[++i], NULL, 0);
         else if (!strcmp(argv[i], "--dump-bank") && i + 1 < argc) dump_bank = argv[++i];
         else if (!strcmp(argv[i], "--press") && i + 1 < argc) npress = parse_presses(argv[++i], presses, 64);
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc) {
@@ -248,8 +298,9 @@ int main(int argc, char **argv)
     fseek(f, 0, SEEK_SET);
     if (console_heap) {
         /* RAM_EMU's block, DTCM's and the AHB part, as the console has them
-           (gwemu: 540 KB + 100 KB + 48 KB), each 4 KB aligned */
-        static const size_t sz[3] = {540 * 1024, 100 * 1024, 48 * 1024};
+           (its log: 536 KB + 100 KB + 48 KB), each 4 KB aligned */
+        size_t sz[3];
+        for (int k = 0; k < 3; k++) sz[k] = pool_kb[k] * 1024;
         for (int k = 0; k < 3; k++) {
             uintptr_t a = ((uintptr_t)__real_malloc(sz[k] + 4096) + 4095) & ~(uintptr_t)4095;
             if (!(k == 0 ? tic_heap_init((void *)a, sz[k]) : tic_heap_add((void *)a, sz[k]))) {
@@ -258,6 +309,9 @@ int main(int argc, char **argv)
             }
         }
     }
+#if defined(LUA_GC_ROOM)
+    if (console_heap) lua_gc_room = tic_heap_room;   /* as the console's port sets it */
+#endif
     /* outside the counted heap: the console reads the cart where the
        firmware maps it, from the flash, not from its heap */
     void *data = __real_malloc((size_t)size);
@@ -274,6 +328,7 @@ int main(int argc, char **argv)
     tic->callback.exit = on_exit_cb;
     size_t created = heap_now - before;
     tic80_load(tic, data, (s32)size);
+    report_refusals();
     /* not freed: built as the console is (TIC_CART_CODE_EXTERNAL), the engine
        reads the cart's code where it was loaded, as from the console's flash */
 
@@ -301,6 +356,7 @@ int main(int argc, char **argv)
         while (pi < npress && presses[pi].frame <= (long)frame_no) input.gamepads.first.data = presses[pi++].buttons;
         tic80_tick(tic, input, counter, freq);
         tic80_sound(tic);
+        report_refusals();
         printf("%ld %08x\n", (long)frame_no, picture_hash(PICTURE(tic)));
         for (int s = 0; s < nshots; s++)
             if (shots[s] == (long)frame_no) write_ppm(outdir, (long)frame_no, PICTURE(tic));

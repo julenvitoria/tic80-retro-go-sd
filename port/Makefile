@@ -40,6 +40,12 @@ CORE_C_INCLUDES = -I$(T)/include -I$(T)/src -I$(L) -I$(B) $(GLUE)
 # JUMPTABLE=1: Lua's VM jumps to the next instruction's code from the end of
 # each one (third_party/lua/lvm.c, LUA_JUMPTABLE); 0: its switch
 JUMPTABLE ?= 1
+# VALUE4=1: Lua's values packed at 4 bytes, 12 bytes a slot, not 16
+# (third_party/lua/lobject.h, LUA_VALUE_ALIGN4); 0: as the ARM aligns them
+VALUE4 ?= 1
+# GCROOM=1: Lua's collector starts its next cycle while the heap still has
+# room for it (third_party/lua/lgc.c, LUA_GC_ROOM; port/tic_heap.c)
+GCROOM ?= 1
 
 CORE_C_DEFS := \
 -DCOVERFLOW=1 \
@@ -48,7 +54,7 @@ CORE_C_DEFS := \
 -DGW_CORE_BRIDGE_DISABLE_SDK_MALLOC \
 -DTIC_RUNTIME_STATIC -DTIC_BUILD_WITH_LUA -DLUA_COMPAT_5_2 -DTIC80_FFT_UNSUPPORTED -DBUILD_DEPRECATED \
 -DTIC_CART_BANKS=1 -DTIC_CART_CODE_SIZE=65540 -DTIC_CART_BINARY_SIZE=4 -DTIC_CORE_NO_PAUSE_RAM -DTIC_LAZY_ZBUFFER -DTIC_ZBUFFER_FLOAT -DTIC_BLIT_ROWS \
--DTIC_CART_CODE_EXTERNAL -DTIC_CART_BANK_EXTERNAL -DTIC_BLIP_DIVISOR=30 -DTIC_FAST_I2D -DLUA_CODE_IN_PLACE $(if $(filter 1,$(JUMPTABLE)),-DLUA_JUMPTABLE) -DTIC_INPUT_USAGE -DLUA_WDOG \
+-DTIC_CART_CODE_EXTERNAL -DTIC_CART_BANK_EXTERNAL -DTIC_BLIP_DIVISOR=30 -DTIC_FAST_I2D -DLUA_CODE_IN_PLACE $(if $(filter 1,$(JUMPTABLE)),-DLUA_JUMPTABLE) -DTIC_INPUT_USAGE -DLUA_WDOG $(if $(filter 1,$(VALUE4)),-DLUA_VALUE_ALIGN4) $(if $(filter 1,$(GCROOM)),-DLUA_GC_ROOM) \
 -DNDEBUG \
 -std=gnu11 \
 $(EXTRA_DEFS)

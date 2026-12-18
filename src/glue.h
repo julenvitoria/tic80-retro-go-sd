@@ -66,3 +66,10 @@ static inline int tic_d2i(double n, long long *p)
 #define cast_num(i) _Generic((i), long long: tic_i2d((long long)(i)), default: ((double)(i)))
 #define lua_numbertointeger(n, p) tic_d2i((n), (p))
 #endif
+
+/* ticrun (Makefile, TICRUN_FIXED_SEED): Lua's string hash seed without the
+   time in it, so that a run repeats -- how a short heap fails depends on the
+   order the strings are freed in (third_party/lua/lstate.c) */
+#if defined(TICRUN_FIXED_SEED)
+#define luai_makeseed() 0U
+#endif

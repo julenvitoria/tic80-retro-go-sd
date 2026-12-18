@@ -23,10 +23,48 @@ index ccafbb8..d4d0afa 100644
    luaM_freearray(L, f->p, f->sizep);
    luaM_freearray(L, f->k, f->sizek);
 diff --git a/third_party/lua/lgc.c b/third_party/lua/lgc.c
-index db4df82..9628c79 100644
+index db4df82..196a84b 100644
 --- a/third_party/lua/lgc.c
 +++ b/third_party/lua/lgc.c
-@@ -1101,10 +1101,18 @@ static lu_mem singlestep (lua_State *L) {
+@@ -937,6 +937,22 @@ void luaC_checkfinalizer (lua_State *L, GCObject *o, Table *mt) {
+ ** should be OK: it cannot be zero (because Lua cannot even start with
+ ** less than PAUSEADJ bytes).
+ */
++#if defined(LUA_GC_ROOM)
++/*
++** LUA_GC_ROOM: the port says how many more bytes its heap can give now (what
++** is free, less a margin for the blocks' own overhead). A cycle starts when
++** the heap holds twice the live data (pause 200); where the heap has no room
++** for that, the garbage filled it first and every allocation past that point
++** went through an emergency collection -- which a fragmented heap can still
++** fail: TIC-80's Deadly Skeltons died of "not enough memory" on the console
++** with 300 of its 680 KB live. So the next cycle starts early enough that
++** what is allocated while it runs (half the live data, at stepmul 200) still
++** fits; but never closer to the live data than an eighth of it, or the
++** collector would run without end.
++*/
++l_mem (*lua_gc_room)(void);
++#endif
++
+ static void setpause (global_State *g) {
+   l_mem threshold, debt;
+   l_mem estimate = g->GCestimate / PAUSEADJ;  /* adjust 'estimate' */
+@@ -944,6 +960,14 @@ static void setpause (global_State *g) {
+   threshold = (g->gcpause < MAX_LMEM / estimate)  /* overflow? */
+             ? estimate * g->gcpause  /* no overflow */
+             : MAX_LMEM;  /* overflow; truncate to maximum */
++#if defined(LUA_GC_ROOM)
++  if (lua_gc_room) {
++    l_mem live = (l_mem)g->GCestimate;
++    l_mem cap = gettotalbytes(g) + lua_gc_room() - live / 2;
++    if (cap < live + live / 8) cap = live + live / 8;
++    if (threshold > cap) threshold = cap;
++  }
++#endif
+   debt = gettotalbytes(g) - threshold;
+   luaE_setdebt(g, debt);
+ }
+@@ -1101,10 +1125,18 @@ static lu_mem singlestep (lua_State *L) {
  ** advances the garbage collector until it reaches a state allowed
  ** by 'statemask'
  */
@@ -46,6 +84,57 @@ index db4df82..9628c79 100644
  }
  
  
+@@ -1112,9 +1144,29 @@ void luaC_runtilstate (lua_State *L, int statesmask) {
+ ** get GC debt and convert it from Kb to 'work units' (avoid zero debt
+ ** and overflows)
+ */
+-static l_mem getdebt (global_State *g) {
++#if defined(LUA_GC_ROOM)
++/*
++** A cycle that runs with the heap short of room for what it still lets be
++** allocated works faster: twice its rate when the room left is less than
++** the live data, four times when less than half. What it allocates while it
++** runs (half the live data and more at stepmul 200) is what filled the
++** console's heap; with room to spare nothing changes.
++*/
++static int stepmul_of (global_State *g) {
++  int m = g->gcstepmul;
++  if (lua_gc_room) {
++    l_mem room = lua_gc_room(), live = (l_mem)g->GCestimate;
++    if (room < live) m *= 2;
++    if (room < live / 2) m *= 2;
++  }
++  return m;
++}
++#else
++#define stepmul_of(g) ((g)->gcstepmul)
++#endif
++
++static l_mem getdebt (global_State *g, int stepmul) {
+   l_mem debt = g->GCdebt;
+-  int stepmul = g->gcstepmul;
+   if (debt <= 0) return 0;  /* minimal debt */
+   else {
+     debt = (debt / STEPMULADJ) + 1;
+@@ -1128,7 +1180,8 @@ static l_mem getdebt (global_State *g) {
+ */
+ void luaC_step (lua_State *L) {
+   global_State *g = G(L);
+-  l_mem debt = getdebt(g);  /* GC deficit (be paid now) */
++  int stepmul = stepmul_of(g);
++  l_mem debt = getdebt(g, stepmul);  /* GC deficit (be paid now) */
+   if (!g->gcrunning) {  /* not running? */
+     luaE_setdebt(g, -GCSTEPSIZE * 10);  /* avoid being called too often */
+     return;
+@@ -1140,7 +1193,7 @@ void luaC_step (lua_State *L) {
+   if (g->gcstate == GCSpause)
+     setpause(g);  /* pause until next cycle */
+   else {
+-    debt = (debt / g->gcstepmul) * STEPMULADJ;  /* convert 'work units' to Kb */
++    debt = (debt / stepmul) * STEPMULADJ;  /* convert 'work units' to Kb */
+     luaE_setdebt(g, debt);
+     runafewfinalizers(L);
+   }
 diff --git a/third_party/lua/llimits.h b/third_party/lua/llimits.h
 index d1036f6..3bb13d6 100644
 --- a/third_party/lua/llimits.h
@@ -61,10 +150,33 @@ index d1036f6..3bb13d6 100644
  #define cast_uchar(i)	cast(unsigned char, (i))
  
 diff --git a/third_party/lua/lobject.h b/third_party/lua/lobject.h
-index 2408861..3ae204b 100644
+index 2408861..b53c82f 100644
 --- a/third_party/lua/lobject.h
 +++ b/third_party/lua/lobject.h
-@@ -409,6 +409,9 @@ typedef struct Proto {
+@@ -97,7 +97,21 @@ struct GCObject {
+ /*
+ ** Union of all Lua values
+ */
+-typedef union Value {
++/*
++** LUA_VALUE_ALIGN4: a Value at any multiple of 4. The console's ARM puts a
++** double or a 64-bit integer at a multiple of 8 in a structure, so a TValue
++** (8 bytes and a tag) took 16 bytes there: every slot of a table's array, of
++** the stack, of a node. A Cortex-M7 loads and stores both at a multiple of 4
++** (LDRD, VLDR), so packed at 4 they take 12: a quarter off the arrays and the
++** stack, an eighth off the nodes (28 bytes, not 32).
++*/
++#if defined(LUA_VALUE_ALIGN4)
++#define LUAI_VALUE_ATTR __attribute__((packed, aligned(4)))
++#else
++#define LUAI_VALUE_ATTR
++#endif
++
++typedef union LUAI_VALUE_ATTR Value {
+   GCObject *gc;    /* collectable objects */
+   void *p;         /* light userdata */
+   int b;           /* booleans */
+@@ -409,6 +423,9 @@ typedef struct Proto {
    lu_byte numparams;  /* number of fixed parameters */
    lu_byte is_vararg;
    lu_byte maxstacksize;  /* number of registers needed by this function */

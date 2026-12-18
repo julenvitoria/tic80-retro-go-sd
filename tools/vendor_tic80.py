@@ -68,6 +68,17 @@ build is checked against frame by frame. patches/tic80-console.patch:
   jumps back, loop turns and calls, and at each step of a full
   collection: the port refreshes the console's watchdog there, so a frame
   that runs long (a level built in the first) is slow, not a reset.
+- LUA_VALUE_ALIGN4 (third_party/lua/lobject.h): Lua's Value packed at 4
+  bytes. The ARM aligns a double and a 64-bit integer to 8 in a structure,
+  so a TValue took 16 bytes there (12 on a 32-bit PC); a Cortex-M7 loads
+  both at any multiple of 4, so it takes 12: a quarter off every table's
+  array part and the stack, an eighth off every node. LD39 kept 114 KB less.
+- LUA_GC_ROOM (third_party/lua/lgc.c): lua_gc_room, set by the port to what
+  its heap can still give, makes the collector start a cycle early enough
+  and run it faster (twice, four times its step) when the heap is short of
+  room for what the cycle lets be allocated: the garbage piled up at
+  stepmul 200 was what filled the console's heap (Deadly Skeltons, 659 KB
+  peak; 549 with it).
 - TIC_LAZY_ZBUFFER / TIC_ZBUFFER_FLOAT: ttri()'s depth buffer (261 KB of
   doubles) allocated when a cart first draws with depth, and in floats.
 - TIC_BLIT_ROWS: the picture composed a row at a time, each row handed to
