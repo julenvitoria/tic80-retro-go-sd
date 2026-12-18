@@ -18,7 +18,7 @@ against the original on the PC.
   in [tests/carts](tests/carts).
 
 **State:** it runs on the console (a Zelda Game & Watch): of 123 carts tried
-there on 2026-12-18, 121 run -- 75 at 60 fps, 30 between 30 and 59, 16
+there on 2026-12-18, 121 run -- 78 at 60 fps, 28 between 30 and 59, 15
 below 30. Palette restarts itself; a few large carts run out of memory.
 
 ## On the SD card
