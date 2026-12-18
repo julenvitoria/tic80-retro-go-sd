@@ -513,7 +513,8 @@ static void drawTilePairsOriented(tic_core* core, const u8* ptr, u32 offset, u32
 #if defined(TIC_TILE32)
 // A 4bpp tile drawn a row at a time: a row is 8 pixels, 4 bytes, one 32-bit
 // word on both sides with pixel k in nibble k (little endian), so a row is
-// one load, one store under a mask of its opaque nibbles. Flips: a
+// one load, one store under a mask of its opaque nibbles (at an odd x, a
+// word and a byte, the row shifted by a nibble). Flips: a
 // horizontal one reverses the nibbles, a vertical one the rows. Only for the
 // usual palette, the identity with some colors transparent (a cart that
 // remaps colors with poke4 at 0x3FF0 takes the pair path below): a
@@ -545,6 +546,7 @@ static bool drawTile4Rows(tic_core* core, const u8* ptr, u32 offset, const u8* m
 
     const u8* src = ptr + (offset >> 1);
     u8* dst = screenData(core) + ((u32)(y * TIC80_WIDTH + x) >> 1);
+    const bool odd = x & 1;
 
     for(s32 py = sy; py < ey; py++, dst += TIC80_WIDTH / 2)
     {
@@ -567,7 +569,17 @@ static bool drawTile4Rows(tic_core* core, const u8* ptr, u32 offset, const u8* m
 
         u32 v = s, m = (keep & 0x11111111u) * 0xfu;
 
-        if(m == 0xffffffffu)
+        if(odd)
+        {
+            // pixel 0 is the high nibble of the first byte: the row's
+            // first 7 pixels in a word from there, the last in the next
+            // byte's low nibble
+            if(m << 4)
+                rowStore(dst, (rowLoad(dst) & ~(m << 4)) | (v << 4 & m << 4));
+            if(m >> 28)
+                dst[4] = (u8)((dst[4] & 0xf0) | (v >> 28));
+        }
+        else if(m == 0xffffffffu)
             rowStore(dst, v);
         else if(m)
             rowStore(dst, (rowLoad(dst) & ~m) | (v & m));
@@ -638,8 +650,8 @@ static void drawTile(tic_core* core, tic_tileptr* tile, s32 x, s32 y, u8* mappin
         x += sx;
 
 #if defined(TIC_TILE32)
-        // whole rows of a 4bpp tile, not rotated: a word a row
-        if((destX & 1) == 0 && is4bpp && orientation < 4 && (offset & 1) == 0 && sx == 0 && ex == TIC_SPRITESIZE)
+        // whole rows of a 4bpp tile, not rotated, at any x: a word a row
+        if(is4bpp && orientation < 4 && (offset & 1) == 0 && sx == 0 && ex == TIC_SPRITESIZE)
         {
             if(drawTile4Rows(core, ptr, offset, mapping, orientation, x, y, sy, ey))
                 return;

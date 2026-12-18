@@ -1426,17 +1426,18 @@ index ad52308..6dcd595 100644
  void tic_core_set_keyboard_state(tic_mem* memory, const bool* keys);
  void tic_core_sound_tick_start(tic_mem* memory);
 diff --git a/third_party/tic80/src/core/draw.c b/third_party/tic80/src/core/draw.c
-index 0f8a295..099c8f3 100644
+index 0f8a295..a5290f1 100644
 --- a/third_party/tic80/src/core/draw.c
 +++ b/third_party/tic80/src/core/draw.c
-@@ -510,6 +510,73 @@ static void drawTilePairsOriented(tic_core* core, const u8* ptr, u32 offset, u32
+@@ -510,6 +510,85 @@ static void drawTilePairsOriented(tic_core* core, const u8* ptr, u32 offset, u32
      }
  }
  
 +#if defined(TIC_TILE32)
 +// A 4bpp tile drawn a row at a time: a row is 8 pixels, 4 bytes, one 32-bit
 +// word on both sides with pixel k in nibble k (little endian), so a row is
-+// one load, one store under a mask of its opaque nibbles. Flips: a
++// one load, one store under a mask of its opaque nibbles (at an odd x, a
++// word and a byte, the row shifted by a nibble). Flips: a
 +// horizontal one reverses the nibbles, a vertical one the rows. Only for the
 +// usual palette, the identity with some colors transparent (a cart that
 +// remaps colors with poke4 at 0x3FF0 takes the pair path below): a
@@ -1468,6 +1469,7 @@ index 0f8a295..099c8f3 100644
 +
 +    const u8* src = ptr + (offset >> 1);
 +    u8* dst = screenData(core) + ((u32)(y * TIC80_WIDTH + x) >> 1);
++    const bool odd = x & 1;
 +
 +    for(s32 py = sy; py < ey; py++, dst += TIC80_WIDTH / 2)
 +    {
@@ -1490,7 +1492,17 @@ index 0f8a295..099c8f3 100644
 +
 +        u32 v = s, m = (keep & 0x11111111u) * 0xfu;
 +
-+        if(m == 0xffffffffu)
++        if(odd)
++        {
++            // pixel 0 is the high nibble of the first byte: the row's
++            // first 7 pixels in a word from there, the last in the next
++            // byte's low nibble
++            if(m << 4)
++                rowStore(dst, (rowLoad(dst) & ~(m << 4)) | (v << 4 & m << 4));
++            if(m >> 28)
++                dst[4] = (u8)((dst[4] & 0xf0) | (v >> 28));
++        }
++        else if(m == 0xffffffffu)
 +            rowStore(dst, v);
 +        else if(m)
 +            rowStore(dst, (rowLoad(dst) & ~m) | (v & m));
@@ -1503,13 +1515,13 @@ index 0f8a295..099c8f3 100644
  // clang-format off
  #define DRAW_TILE_BODY(X, Y) do {\
      for(s32 py=sy; py < ey; py++, y++) \
-@@ -570,6 +637,15 @@ static void drawTile(tic_core* core, tic_tileptr* tile, s32 x, s32 y, u8* mappin
+@@ -570,6 +649,15 @@ static void drawTile(tic_core* core, tic_tileptr* tile, s32 x, s32 y, u8* mappin
          y += sy;
          x += sx;
  
 +#if defined(TIC_TILE32)
-+        // whole rows of a 4bpp tile, not rotated: a word a row
-+        if((destX & 1) == 0 && is4bpp && orientation < 4 && (offset & 1) == 0 && sx == 0 && ex == TIC_SPRITESIZE)
++        // whole rows of a 4bpp tile, not rotated, at any x: a word a row
++        if(is4bpp && orientation < 4 && (offset & 1) == 0 && sx == 0 && ex == TIC_SPRITESIZE)
 +        {
 +            if(drawTile4Rows(core, ptr, offset, mapping, orientation, x, y, sy, ey))
 +                return;
@@ -1519,7 +1531,7 @@ index 0f8a295..099c8f3 100644
          if((destX & 1) == 0 && (is4bpp || is2bpp || is1bpp))
          {
              bool opaque = true;
-@@ -1052,7 +1128,22 @@ void tic_api_rect(tic_mem* memory, s32 x, s32 y, s32 width, s32 height, u32 colo
+@@ -1052,7 +1140,22 @@ void tic_api_rect(tic_mem* memory, s32 x, s32 y, s32 width, s32 height, u32 colo
          drawRect(core, x, y, width, height, c1);
  }
  
@@ -1543,7 +1555,7 @@ index 0f8a295..099c8f3 100644
  // Set once ttri() with depth may have written to ZBuffer. While it is false, ZBuffer is all
  // zeros and cls() does not need to clear its 261 KB again.
  static bool ZBufferDirty = false;
-@@ -1072,7 +1163,7 @@ void tic_api_cls(tic_mem* tic, u8 color)
+@@ -1072,7 +1175,7 @@ void tic_api_cls(tic_mem* tic, u8 color)
  
          if(ZBufferDirty)
          {
@@ -1552,7 +1564,7 @@ index 0f8a295..099c8f3 100644
              ZBufferDirty = false;
          }
      }
-@@ -1087,7 +1178,7 @@ void tic_api_cls(tic_mem* tic, u8 color)
+@@ -1087,7 +1190,7 @@ void tic_api_cls(tic_mem* tic, u8 color)
                  drawHLine(core, x, y, width, color);
  
                  if(ZBufferDirty)
@@ -1561,7 +1573,7 @@ index 0f8a295..099c8f3 100644
              }
      }
  }
-@@ -2090,7 +2181,7 @@ static inline bool shaderStart(const ShaderAttr* a, Vec3* vars, s32 pixel)
+@@ -2090,7 +2193,7 @@ static inline bool shaderStart(const ShaderAttr* a, Vec3* vars, s32 pixel)
              vars->z += a->w.d[i] * t->d.z;
          }
  
@@ -1570,7 +1582,7 @@ index 0f8a295..099c8f3 100644
              ;
          else
              return false;
-@@ -2114,7 +2205,7 @@ static inline tic_color shaderEnd(const ShaderAttr* a, const Vec3* vars, s32 pix
+@@ -2114,7 +2217,7 @@ static inline tic_color shaderEnd(const ShaderAttr* a, const Vec3* vars, s32 pix
      TexData* data = a->data;
  
      if(data->depth && color != TRANSPARENT_COLOR)
@@ -1579,7 +1591,7 @@ index 0f8a295..099c8f3 100644
  
      return color;
  }
-@@ -2738,6 +2829,10 @@ void tic_api_ttri(tic_mem* tic,
+@@ -2738,6 +2841,10 @@ void tic_api_ttri(tic_mem* tic,
  
      if(depth)
      {

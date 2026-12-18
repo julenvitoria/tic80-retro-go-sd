@@ -99,7 +99,8 @@ build is checked against frame by frame. patches/tic80-console.patch:
   rotated (flipped or not), with the usual palette -- the identity, some
   colors transparent -- goes a row at a time: one 32-bit load of its 8
   pixels, the transparent colors' nibbles found 8 at a time, one masked
-  32-bit store. Pacman 80 calls spr() some 800 times a frame; drawTile's own
+  32-bit store (at an odd x, which upstream drew a pixel at a time, a
+  word and a byte). Pacman 80 calls spr() some 800 times a frame; drawTile's own
   time there fell by 43 % on the PC. The same frames in 112 carts and in
   tests/carts/tiles.lua, which draws tiles every way spr() and map() can.
 - TIC_LAZY_ZBUFFER / TIC_ZBUFFER_FLOAT: ttri()'s depth buffer (261 KB of
