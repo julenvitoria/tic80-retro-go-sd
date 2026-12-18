@@ -22,6 +22,30 @@ index ccafbb8..d4d0afa 100644
    luaM_freearray(L, f->code, f->sizecode);
    luaM_freearray(L, f->p, f->sizep);
    luaM_freearray(L, f->k, f->sizek);
+diff --git a/third_party/lua/lgc.c b/third_party/lua/lgc.c
+index db4df82..9628c79 100644
+--- a/third_party/lua/lgc.c
++++ b/third_party/lua/lgc.c
+@@ -1101,10 +1101,18 @@ static lu_mem singlestep (lua_State *L) {
+ ** advances the garbage collector until it reaches a state allowed
+ ** by 'statemask'
+ */
++#if defined(LUA_WDOG)
++extern void (*lua_wdog_hook)(void);  /* lvm.c: a full collection's steps refresh the watchdog too */
++#endif
++
+ void luaC_runtilstate (lua_State *L, int statesmask) {
+   global_State *g = G(L);
+-  while (!testbit(statesmask, g->gcstate))
++  while (!testbit(statesmask, g->gcstate)) {
+     singlestep(L);
++#if defined(LUA_WDOG)
++    if (lua_wdog_hook) lua_wdog_hook();
++#endif
++  }
+ }
+ 
+ 
 diff --git a/third_party/lua/llimits.h b/third_party/lua/llimits.h
 index d1036f6..3bb13d6 100644
 --- a/third_party/lua/llimits.h
@@ -167,13 +191,29 @@ index edf9eb8..16b5625 100644
    cl = luaF_newLclosure(L, LoadByte(&S));
    setclLvalue(L, L->top, cl);
 diff --git a/third_party/lua/lvm.c b/third_party/lua/lvm.c
-index cc43d87..0772244 100644
+index cc43d87..36255a8 100644
 --- a/third_party/lua/lvm.c
 +++ b/third_party/lua/lvm.c
-@@ -762,9 +762,21 @@ void luaV_finishOp (lua_State *L) {
+@@ -762,9 +762,37 @@ void luaV_finishOp (lua_State *L) {
    lua_assert(base <= L->top && L->top < L->stack + L->stacksize); \
  }
  
++#if defined(LUA_WDOG)
++/*
++** A console's watchdog: a cart's frame (or its first, which builds a whole
++** level) can run longer than the watchdog waits between the loop's
++** refreshes, and the console resets. Every 4096 jumps back, loop turns and
++** calls -- a few milliseconds of the slowest Lua -- lua_wdog_hook is
++** called (the port: wdog_refresh). A count hook would do it too, but sends
++** every instruction through luaG_traceexec.
++*/
++void (*lua_wdog_hook)(void);
++static unsigned lua_wdog_n;
++#define wdogtick() { if (__builtin_expect(++lua_wdog_n >= 4096, 0)) { lua_wdog_n = 0; if (lua_wdog_hook) lua_wdog_hook(); } }
++#else
++#define wdogtick() ((void)0)
++#endif
++
 +#if defined(LUA_JUMPTABLE)
 +/*
 +** One indirect jump at the end of each instruction instead of the
@@ -192,7 +232,13 @@ index cc43d87..0772244 100644
  
  
  /*
-@@ -795,6 +807,57 @@ void luaV_execute (lua_State *L) {
+@@ -790,11 +818,63 @@ void luaV_execute (lua_State *L) {
+   StkId base;
+   ci->callstatus |= CIST_FRESH;  /* fresh invocation of 'luaV_execute" */
+  newframe:  /* reentry point when frame changes (call/return) */
++  wdogtick();
+   lua_assert(ci == L->ci);
+   cl = clLvalue(ci->func);  /* local reference to function's closure */
    k = cl->p->k;  /* local reference to function's constant table */
    base = ci->u.l.base;  /* local copy of function's base */
    /* main loop of interpreter */
@@ -250,6 +296,30 @@ index cc43d87..0772244 100644
    for (;;) {
      Instruction i;
      StkId ra;
+@@ -1078,6 +1158,7 @@ void luaV_execute (lua_State *L) {
+         vmbreak;
+       }
+       vmcase(OP_JMP) {
++        wdogtick();
+         dojump(ci, i, 0);
+         vmbreak;
+       }
+@@ -1188,6 +1269,7 @@ void luaV_execute (lua_State *L) {
+         }
+       }
+       vmcase(OP_FORLOOP) {
++        wdogtick();
+         if (ttisinteger(ra)) {  /* integer loop? */
+           lua_Integer step = ivalue(ra + 2);
+           lua_Integer idx = intop(+, ivalue(ra), step); /* increment index */
+@@ -1254,6 +1336,7 @@ void luaV_execute (lua_State *L) {
+       }
+       vmcase(OP_TFORLOOP) {
+         l_tforloop:
++        wdogtick();
+         if (!ttisnil(ra + 1)) {  /* continue loop? */
+           setobjs2s(L, ra, ra + 1);  /* save control variable */
+            ci->u.l.savedpc += GETARG_sBx(i);  /* jump back */
 diff --git a/third_party/tic80/src/api/lua.c b/third_party/tic80/src/api/lua.c
 index 6d48a72..b5bdafe 100644
 --- a/third_party/tic80/src/api/lua.c

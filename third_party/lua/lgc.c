@@ -1101,10 +1101,18 @@ static lu_mem singlestep (lua_State *L) {
 ** advances the garbage collector until it reaches a state allowed
 ** by 'statemask'
 */
+#if defined(LUA_WDOG)
+extern void (*lua_wdog_hook)(void);  /* lvm.c: a full collection's steps refresh the watchdog too */
+#endif
+
 void luaC_runtilstate (lua_State *L, int statesmask) {
   global_State *g = G(L);
-  while (!testbit(statesmask, g->gcstate))
+  while (!testbit(statesmask, g->gcstate)) {
     singlestep(L);
+#if defined(LUA_WDOG)
+    if (lua_wdog_hook) lua_wdog_hook();
+#endif
+  }
 }
 
 

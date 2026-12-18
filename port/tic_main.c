@@ -60,7 +60,7 @@ volatile uint32_t tic_heap_size, tic_heap_used, tic_heap_peak;
 volatile uint32_t tic_cyc_mean, tic_cyc_max;    /* DWT cycles of a frame's work, last 64 frames */
 volatile uint32_t tic_snd_under;                /* samples the DMA found the ring without */
 volatile uint32_t tic_snd_extra;                /* frames of sound made without a game frame (audio_keep_up) */
-volatile uint32_t tic_skip_fw, tic_skip_snd;    /* frames not composed: the firmware's pacer said so, the sound */
+volatile uint32_t tic_skip_fw, tic_skip_snd;    /* frames the firmware's pacer would skip (not obeyed); not composed: the sound behind */
 volatile uint32_t tic_errors;                   /* script errors reported */
 enum { ST_ENTRY = 1, ST_HEAP, ST_CACHED, ST_LOADED, ST_RUNNING, ST_FAILED = 0xDEAD };
 
@@ -69,6 +69,8 @@ static uint16_t *drawn;             /* the LCD buffer the last frame went into *
 static bool exit_requested;
 
 static void fail(const char *what, const char *detail);
+extern void (*lua_wdog_hook)(void);
+static void wdog_cb(void) { wdog_refresh(); }
 
 /* ------------------------------------------------------------------- input */
 
@@ -612,6 +614,7 @@ void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
     /* BGRA8888: bytes B, G, R, A, which a little-endian word reads as
        0xAARRGGBB, what rgb565() takes (ARGB8888's bytes A, R, G, B read as
        0xBBGGRRAA: every colour came out blue) */
+    lua_wdog_hook = wdog_cb;                 /* a long frame refreshes the watchdog (third_party/lua/lvm.c) */
     tic = tic_core_create(SAMPLE_RATE, TIC80_PIXEL_COLOR_BGRA8888);
     if (!tic) fail("out of memory", "for the engine");
     tic_cart_load(&tic->cart, data, (s32)size);
@@ -636,8 +639,15 @@ void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
     for (;;) {
         wdog_refresh();
         uint32_t edges0 = dma_counter;
+        /* The firmware's pacing is called for what else it does (the low
+           battery, the FPS counter), not for whether to draw: it keeps the
+           time a frame was late, which a core paced by its sound never
+           makes up (its frames do not run faster for being skipped), so a
+           single stall -- the cart's loading -- left it drawing 1 frame in
+           4 for good (Balmung's title, Mario's). The sound ring says it:
+           behind, it skips */
         bool fw = common_emu_frame_loop(), ahead = audio_can_draw();
-        bool draw = fw && ahead;
+        bool draw = ahead;
         tic_skip_fw += !fw;
         tic_skip_snd += !ahead;
         static int skip_run;

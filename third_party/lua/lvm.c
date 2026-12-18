@@ -762,6 +762,22 @@ void luaV_finishOp (lua_State *L) {
   lua_assert(base <= L->top && L->top < L->stack + L->stacksize); \
 }
 
+#if defined(LUA_WDOG)
+/*
+** A console's watchdog: a cart's frame (or its first, which builds a whole
+** level) can run longer than the watchdog waits between the loop's
+** refreshes, and the console resets. Every 4096 jumps back, loop turns and
+** calls -- a few milliseconds of the slowest Lua -- lua_wdog_hook is
+** called (the port: wdog_refresh). A count hook would do it too, but sends
+** every instruction through luaG_traceexec.
+*/
+void (*lua_wdog_hook)(void);
+static unsigned lua_wdog_n;
+#define wdogtick() { if (__builtin_expect(++lua_wdog_n >= 4096, 0)) { lua_wdog_n = 0; if (lua_wdog_hook) lua_wdog_hook(); } }
+#else
+#define wdogtick() ((void)0)
+#endif
+
 #if defined(LUA_JUMPTABLE)
 /*
 ** One indirect jump at the end of each instruction instead of the
@@ -802,6 +818,7 @@ void luaV_execute (lua_State *L) {
   StkId base;
   ci->callstatus |= CIST_FRESH;  /* fresh invocation of 'luaV_execute" */
  newframe:  /* reentry point when frame changes (call/return) */
+  wdogtick();
   lua_assert(ci == L->ci);
   cl = clLvalue(ci->func);  /* local reference to function's closure */
   k = cl->p->k;  /* local reference to function's constant table */
@@ -1141,6 +1158,7 @@ void luaV_execute (lua_State *L) {
         vmbreak;
       }
       vmcase(OP_JMP) {
+        wdogtick();
         dojump(ci, i, 0);
         vmbreak;
       }
@@ -1251,6 +1269,7 @@ void luaV_execute (lua_State *L) {
         }
       }
       vmcase(OP_FORLOOP) {
+        wdogtick();
         if (ttisinteger(ra)) {  /* integer loop? */
           lua_Integer step = ivalue(ra + 2);
           lua_Integer idx = intop(+, ivalue(ra), step); /* increment index */
@@ -1317,6 +1336,7 @@ void luaV_execute (lua_State *L) {
       }
       vmcase(OP_TFORLOOP) {
         l_tforloop:
+        wdogtick();
         if (!ttisnil(ra + 1)) {  /* continue loop? */
           setobjs2s(L, ra, ra + 1);  /* save control variable */
            ci->u.l.savedpc += GETARG_sBx(i);  /* jump back */

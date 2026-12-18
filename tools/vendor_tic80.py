@@ -64,6 +64,10 @@ build is checked against frame by frame. patches/tic80-console.patch:
   for -- 1 buttons (btn, btnp), 2 the mouse, 4 keys -- from which the port
   turns its mouse pointer on and off (a mouse cart that never names the
   mouse in its metadata).
+- LUA_WDOG (third_party/lua/lvm.c, lgc.c): lua_wdog_hook called every 4096
+  jumps back, loop turns and calls, and at each step of a full
+  collection: the port refreshes the console's watchdog there, so a frame
+  that runs long (a level built in the first) is slow, not a reset.
 - TIC_LAZY_ZBUFFER / TIC_ZBUFFER_FLOAT: ttri()'s depth buffer (261 KB of
   doubles) allocated when a cart first draws with depth, and in floats.
 - TIC_BLIT_ROWS: the picture composed a row at a time, each row handed to
