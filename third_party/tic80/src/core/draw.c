@@ -512,28 +512,40 @@ static void drawTilePairsOriented(tic_core* core, const u8* ptr, u32 offset, u32
 
 #if defined(TIC_TILE32)
 // A 4bpp tile drawn a row at a time: a row is 8 pixels, 4 bytes, one 32-bit
-// word on both sides with pixel k in nibble k (little endian), so a row is
-// one load, one store under a mask of its opaque nibbles (at an odd x, a
-// word and a byte, the row shifted by a nibble). Flips: a
-// horizontal one reverses the nibbles, a vertical one the rows. Only for the
-// usual palette, the identity with some colors transparent (a cart that
-// remaps colors with poke4 at 0x3FF0 takes the pair path below): a
-// transparent color's nibbles are found 8 at a time.
-static DRAW_ALWAYS_INLINE u32 rowLoad(const u8* p)
+// word with pixel k in nibble k (little endian). On the screen a row of 240
+// pixels is 120 bytes, a multiple of 4, so 8 pixels from an x that is a
+// multiple of 8 are one aligned word too: the tile's row, shifted left by
+// 4 * (x % 8) bits in 64, lands in that word and the next, each written
+// under the mask of its opaque nibbles. Aligned loads and stores only (the
+// console's build has -mno-unaligned-access). Flips: a horizontal one
+// reverses the nibbles, a vertical one the rows. Only for the usual palette,
+// the identity with some colors transparent (a cart that remaps colors with
+// poke4 at 0x3FF0 takes the pair path below): a transparent color's nibbles
+// are found 8 at a time.
+static DRAW_ALWAYS_INLINE u32 wordLoad(const u8* p)
 {
     u32 v;
-    memcpy(&v, p, sizeof v);
+    memcpy(&v, __builtin_assume_aligned(p, 4), sizeof v);
     return v;
 }
 
-static DRAW_ALWAYS_INLINE void rowStore(u8* p, u32 v)
+static DRAW_ALWAYS_INLINE void wordMasked(u8* p, u32 v, u32 m)
 {
-    memcpy(p, &v, sizeof v);
+    if(m)
+    {
+        u32 d = m == 0xffffffffu ? v : (wordLoad(p) & ~m) | (v & m);
+        memcpy(__builtin_assume_aligned(p, 4), &d, sizeof d);
+    }
 }
 
 static bool drawTile4Rows(tic_core* core, const u8* ptr, u32 offset, const u8* mapping, u32 orientation,
                           s32 x, s32 y, s32 sy, s32 ey)
 {
+    const u8* src = ptr + (offset >> 1);
+
+    if(((uintptr_t)src | (uintptr_t)screenData(core)) & 3)
+        return false;
+
     u32 keys = 0;
 
     for(u32 i = 0; i < TIC_PALETTE_SIZE; i++)
@@ -544,14 +556,13 @@ static bool drawTile4Rows(tic_core* core, const u8* ptr, u32 offset, const u8* m
             return false;
     }
 
-    const u8* src = ptr + (offset >> 1);
-    u8* dst = screenData(core) + ((u32)(y * TIC80_WIDTH + x) >> 1);
-    const bool odd = x & 1;
+    const u32 shift = (u32)(x & 7) * 4;
+    u8* dst = screenData(core) + (u32)(y * (TIC80_WIDTH / 2) + (x >> 3) * 4);
 
     for(s32 py = sy; py < ey; py++, dst += TIC80_WIDTH / 2)
     {
         s32 row = orientation & 2 ? TIC_SPRITESIZE - 1 - py : py;
-        u32 s = rowLoad(src + row * (TIC_SPRITESIZE / 2));
+        u32 s = wordLoad(src + row * (TIC_SPRITESIZE / 2));
 
         if(orientation & 1)
         {
@@ -567,22 +578,10 @@ static bool drawTile4Rows(tic_core* core, const u8* ptr, u32 offset, const u8* m
             keep &= (d | d >> 1 | d >> 2 | d >> 3);
         }
 
-        u32 v = s, m = (keep & 0x11111111u) * 0xfu;
+        u64 v = (u64)s << shift, m = (u64)((keep & 0x11111111u) * 0xfu) << shift;
 
-        if(odd)
-        {
-            // pixel 0 is the high nibble of the first byte: the row's
-            // first 7 pixels in a word from there, the last in the next
-            // byte's low nibble
-            if(m << 4)
-                rowStore(dst, (rowLoad(dst) & ~(m << 4)) | (v << 4 & m << 4));
-            if(m >> 28)
-                dst[4] = (u8)((dst[4] & 0xf0) | (v >> 28));
-        }
-        else if(m == 0xffffffffu)
-            rowStore(dst, v);
-        else if(m)
-            rowStore(dst, (rowLoad(dst) & ~m) | (v & m));
+        wordMasked(dst, (u32)v, (u32)m);
+        wordMasked(dst + 4, (u32)(v >> 32), (u32)(m >> 32));
     }
 
     return true;
