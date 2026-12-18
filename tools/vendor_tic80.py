@@ -56,6 +56,10 @@ build is checked against frame by frame. patches/tic80-console.patch:
   cart's bytecode, which the flash keeps for as long as the core runs)
   has its code arrays used where they are instead of copied into the
   heap; luaF_freeproto leaves them. Format 0 chunks load as before.
+- LUA_JUMPTABLE (third_party/lua/lvm.c): the VM jumps to the next
+  instruction's code from the end of each one through a table of label
+  addresses (GCC's labels as values, as Lua 5.4's ljumptab.h) instead of
+  the switch at the loop's head.
 - TIC_LAZY_ZBUFFER / TIC_ZBUFFER_FLOAT: ttri()'s depth buffer (261 KB of
   doubles) allocated when a cart first draws with depth, and in floats.
 - TIC_BLIT_ROWS: the picture composed a row at a time, each row handed to

@@ -37,6 +37,10 @@ CORE_C_INCLUDES = -I$(T)/include -I$(T)/src -I$(L) -I$(B) $(GLUE)
 
 # COVERFLOW and the cheat fields must match the release firmware's layout of
 # retro_emulator_file_t (ACTIVE_FILE). The heap is ours (tic_heap.c).
+# JUMPTABLE=1: Lua's VM jumps to the next instruction's code from the end of
+# each one (third_party/lua/lvm.c, LUA_JUMPTABLE); 0: its switch
+JUMPTABLE ?= 1
+
 CORE_C_DEFS := \
 -DCOVERFLOW=1 \
 -DCHEAT_CODES=1 \
@@ -44,7 +48,7 @@ CORE_C_DEFS := \
 -DGW_CORE_BRIDGE_DISABLE_SDK_MALLOC \
 -DTIC_RUNTIME_STATIC -DTIC_BUILD_WITH_LUA -DLUA_COMPAT_5_2 -DTIC80_FFT_UNSUPPORTED -DBUILD_DEPRECATED \
 -DTIC_CART_BANKS=1 -DTIC_CART_CODE_SIZE=65540 -DTIC_CART_BINARY_SIZE=4 -DTIC_CORE_NO_PAUSE_RAM -DTIC_LAZY_ZBUFFER -DTIC_ZBUFFER_FLOAT -DTIC_BLIT_ROWS \
--DTIC_CART_CODE_EXTERNAL -DTIC_CART_BANK_EXTERNAL -DTIC_BLIP_DIVISOR=30 -DTIC_FAST_I2D -DLUA_CODE_IN_PLACE \
+-DTIC_CART_CODE_EXTERNAL -DTIC_CART_BANK_EXTERNAL -DTIC_BLIP_DIVISOR=30 -DTIC_FAST_I2D -DLUA_CODE_IN_PLACE $(if $(filter 1,$(JUMPTABLE)),-DLUA_JUMPTABLE) \
 -DNDEBUG \
 -std=gnu11 \
 $(EXTRA_DEFS)
@@ -71,6 +75,7 @@ $(BUILD_DIR)/gw_core_bridge.o $(BUILD_DIR)/gw_core_i18n.o: GLUE =
 # the carts' heap (COLD_OS=0: all at -O2). Not lauxlib, lbaselib, ltablib,
 # lstrlib, lobject nor the printf: a game calls them every frame
 COLD_OS ?= 1
+
 COLD_OBJECTS := lparser llex lcode ldump lundump ldebug ldblib loadlib lbitlib lutf8lib lcorolib \
                 loslib liolib linit cart tools lzio lctype lopcodes
 ifeq ($(COLD_OS),1)
