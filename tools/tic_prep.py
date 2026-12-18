@@ -10,7 +10,10 @@ CART is any of the forms TIC-80 itself opens:
 - a .png cart (the cart in its "caRt" chunk, or -- older carts -- hidden
   in the picture's low bits, which needs Pillow);
 - a text project (.lua, .moon, .fnl, .js, ...: the code, then the data as
-  "-- <TILES>" sections), as the studio saves and as TIC-80's own demos are.
+  "-- <TILES>" sections), as the studio saves and as TIC-80's own demos are;
+- a .tic this tool wrote before: its bytecode is written again in today's
+  format (the code arrays aligned, which the core runs from the flash), the
+  rest as it was -- the same file as from the cart it came from.
 
 What comes out is a .tic the core loads without zlib, PNG or GIF -- those
 are not built into it -- and with as little of the console's memory as it
@@ -370,8 +373,9 @@ def to_console(bc):
     of 4 from the chunk's start -- the core then runs the code where the
     flash has it instead of copying it into its heap (LUA_CODE_IN_PLACE,
     third_party/lua/lundump.c)"""
-    if not bc.startswith(LUA_HEADER):
+    if bc[:5] + bc[6:len(LUA_HEADER)] != LUA_HEADER[:5] + LUA_HEADER[6:] or bc[5] not in (0, 1):
         raise CartError("not Lua 5.3 bytecode")
+    aligned_in = bc[5] == 1                      # (a cart prepared here before, in this format)
     p = len(LUA_HEADER)
     sint, ssize, sins, sinteger, snum = bc[p:p + 5]
     if (sint, sins, sinteger, snum) != (4, 4, 8, 8):
@@ -415,6 +419,8 @@ def to_console(bc):
         string()                                 # source
         copy(4 + 4 + 3)                          # lines, params, vararg, stack
         n = int_()                               # code, at a multiple of 4
+        if aligned_in:
+            take(-p & 3)
         out.extend(b"\0" * (-len(out) & 3))
         arrays.append((len(out), 4 * n))
         copy(4 * n)
@@ -645,7 +651,11 @@ def header_of(code):
 def save(chunks, code, path, bytecode=None, plain=False):
     out = bytearray()
     chunks = [(t, b, p) for t, b, p in chunks if t != CHUNK["COVER_DEP"]]   # only the studio shows it
-    image = None if plain else bank_image(chunks)
+    prepared = any(t in (BANK_IMAGE, BANK_MORE_LO, BANK_MORE_HI) for t, b, p in chunks)
+    if prepared and plain:
+        raise CartError("prepared here before: --text needs the cart as TIC-80 wrote it")
+    # (a cart prepared here before keeps its banks' images as they are)
+    image = None if plain or prepared else bank_image(chunks)
     if image:
         # bank 0 as the engine has it in memory, read in place from the flash
         # (the core's TIC_CART_BANK_EXTERNAL): its data chunks are not needed,
@@ -727,6 +737,15 @@ def main():
             os.makedirs(a.out_dir, exist_ok=True)
             out = os.path.join(a.out_dir, os.path.splitext(os.path.basename(path))[0] + ".tic")
             source_lang = lang
+            pieces = sorted((b, p) for t, b, p in chunks if t == LUA_BYTECODE)
+            if pieces and not a.text:
+                # a cart prepared here before: its bytecode written again in
+                # today's format (the code arrays aligned, the pieces cut at them)
+                chunks = [(t, b, p) for t, b, p in chunks if t != LUA_BYTECODE]
+                bc = to_console(b"".join(p for b, p in pieces))
+                n = save(chunks, code, out, bc)
+                print(f"{out}: {n} B (lua, prepared before: its bytecode in today's format)")
+                continue
             if lang in TRANSLATED:
                 chunks, code = to_lua(chunks, code, lang)
                 lang = "lua"
