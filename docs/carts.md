@@ -32,8 +32,8 @@ console will say.
 | *Supernova* | runs |  |
 | *WCQ No.6* | runs |  |
 | *Witchem Up* | runs |  |
-| *MineTic* | starts | played with the mouse |
-| *Powder Game* | starts | played with the mouse |
+| *MineTic* | runs | played with the mouse: the D-pad's pointer |
+| *Powder Game* | runs | played with the mouse: the D-pad's pointer |
 | *Sonic Mini* | out of memory | PRO cart |
 | *Turns of War* | out of memory |  |
 | *FPS80* | out of memory |  |
@@ -43,4 +43,4 @@ console will say.
 | *Portal TIC-80* | out of memory | PRO cart: 360 KB of code |
 | *Komet* | does not run | written in Wren |
 
-20 of 30 run; 2 more start but want a mouse; 7 run out of memory; 1 is written in Wren.
+22 of 30 run (2 of them with the mouse, which the D-pad's pointer stands in for); 7 run out of memory; 1 is written in Wren.

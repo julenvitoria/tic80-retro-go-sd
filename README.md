@@ -78,7 +78,7 @@ the pause menu's **Mouse** forces it on or off (kept).
 - **Memory:** about 630 KB for the engine (160 KB of it) and the cart's Lua
   data. Most carts fit; one that keeps more data stops with "not enough
   memory" (TIC-80's big `quest` demo does). Of tic80.com's 30 most played,
-  20 run and 7 run out of memory ([docs/carts.md](docs/carts.md)).
+  22 run and 7 run out of memory ([docs/carts.md](docs/carts.md)).
 - Not available: the keyboard (the mouse is the D-pad's pointer), the
   studio, `fft()`/`vqt()` (they read silence).
 

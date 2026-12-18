@@ -32,8 +32,8 @@ dibuja; cómo se juega, y a qué velocidad, lo dirá la consola.
 | *Supernova* | va |  |
 | *WCQ No.6* | va |  |
 | *Witchem Up* | va |  |
-| *MineTic* | arranca | se juega con ratón |
-| *Powder Game* | arranca | se juega con ratón |
+| *MineTic* | va | se juega con ratón: el puntero de la cruceta |
+| *Powder Game* | va | se juega con ratón: el puntero de la cruceta |
 | *Sonic Mini* | sin memoria | cartucho PRO |
 | *Turns of War* | sin memoria |  |
 | *FPS80* | sin memoria |  |
@@ -43,4 +43,4 @@ dibuja; cómo se juega, y a qué velocidad, lo dirá la consola.
 | *Portal TIC-80* | sin memoria | cartucho PRO: 360 KB de código |
 | *Komet* | no va | escrito en Wren |
 
-Van 20 de 30; otros 2 arrancan pero piden ratón; 7 se quedan sin memoria; 1 está escrito en Wren.
+Van 22 de 30 (2 de ellos con ratón, que hace el puntero de la cruceta); 7 se quedan sin memoria; 1 está escrito en Wren.
