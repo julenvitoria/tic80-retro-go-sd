@@ -33,7 +33,23 @@ typedef struct {
   lua_State *L;
   ZIO *Z;
   const char *name;
+#if defined(LUA_CODE_IN_PLACE)
+  size_t pos;  /* bytes of the chunk read */
+  int aligned;  /* the console's format: code arrays at multiples of 4 */
+#endif
 } LoadState;
+
+#if defined(LUA_CODE_IN_PLACE)
+/*
+** A chunk whose blocks stay where they are while the function lives (a
+** cart read from the flash): its code arrays, which nothing writes, are
+** used where they are instead of copied, when the chunk has them at a
+** multiple of 4 (format 1, tools/tic_prep.py: 0-3 zeros before each) and
+** the block holds the whole array. Set by the caller around lua_load.
+*/
+int luaU_codeinplace = 0;
+size_t luaU_code_kept, luaU_code_copied;  /* (for a probe) code bytes used in place, copied */
+#endif
 
 
 static l_noret error(LoadState *S, const char *why) {
@@ -51,6 +67,9 @@ static l_noret error(LoadState *S, const char *why) {
 static void LoadBlock (LoadState *S, void *b, size_t size) {
   if (luaZ_read(S->Z, b, size) != 0)
     error(S, "truncated");
+#if defined(LUA_CODE_IN_PLACE)
+  S->pos += size;
+#endif
 }
 
 
@@ -112,6 +131,30 @@ static TString *LoadString (LoadState *S, Proto *p) {
 
 static void LoadCode (LoadState *S, Proto *f) {
   int n = LoadInt(S);
+#if defined(LUA_CODE_IN_PLACE)
+  if (S->aligned) {
+    lu_byte pad[3];
+    size_t k = (4 - (S->pos & 3)) & 3;
+    if (k)
+      LoadBlock(S, pad, k);
+    if (luaU_codeinplace && n > 0 && S->Z->n == 0 && luaZ_fill(S->Z) != EOZ) {
+      S->Z->n++;  /* the array begins the next block (tic_prep.py cuts there): */
+      S->Z->p--;  /* that block read, its first byte not taken */
+    }
+    if (luaU_codeinplace && n > 0 && S->Z->n >= (size_t)n * sizeof(Instruction) &&
+        ((size_t)S->Z->p & (sizeof(Instruction) - 1)) == 0) {
+      f->code = (Instruction *)S->Z->p;
+      f->codeinplace = 1;
+      f->sizecode = n;
+      S->Z->p += (size_t)n * sizeof(Instruction);
+      S->Z->n -= (size_t)n * sizeof(Instruction);
+      S->pos += (size_t)n * sizeof(Instruction);
+      luaU_code_kept += (size_t)n * sizeof(Instruction);
+      return;
+    }
+  }
+  luaU_code_copied += (size_t)n * sizeof(Instruction);
+#endif
   f->code = luaM_newvector(S->L, n, Instruction);
   f->sizecode = n;
   LoadVector(S, f->code, n);
@@ -244,8 +287,17 @@ static void checkHeader (LoadState *S) {
   checkliteral(S, LUA_SIGNATURE + 1, "not a");  /* 1st char already checked */
   if (LoadByte(S) != LUAC_VERSION)
     error(S, "version mismatch in");
+#if defined(LUA_CODE_IN_PLACE)
+  {
+    lu_byte format = LoadByte(S);
+    if (format != LUAC_FORMAT && format != 1)
+      error(S, "format mismatch in");
+    S->aligned = format == 1;
+  }
+#else
   if (LoadByte(S) != LUAC_FORMAT)
     error(S, "format mismatch in");
+#endif
   checkliteral(S, LUAC_DATA, "corrupted");
   checksize(S, int);
   checksize(S, size_t);
@@ -273,6 +325,10 @@ LClosure *luaU_undump(lua_State *L, ZIO *Z, const char *name) {
     S.name = name;
   S.L = L;
   S.Z = Z;
+#if defined(LUA_CODE_IN_PLACE)
+  S.pos = 1;  /* the signature's first byte, read by f_parser */
+  S.aligned = 0;
+#endif
   checkHeader(&S);
   cl = luaF_newLclosure(L, LoadByte(&S));
   setclLvalue(L, L->top, cl);

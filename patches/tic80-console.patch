@@ -1,3 +1,27 @@
+diff --git a/third_party/lua/lfunc.c b/third_party/lua/lfunc.c
+index ccafbb8..d4d0afa 100644
+--- a/third_party/lua/lfunc.c
++++ b/third_party/lua/lfunc.c
+@@ -113,6 +113,9 @@ Proto *luaF_newproto (lua_State *L) {
+   f->numparams = 0;
+   f->is_vararg = 0;
+   f->maxstacksize = 0;
++#if defined(LUA_CODE_IN_PLACE)
++  f->codeinplace = 0;
++#endif
+   f->locvars = NULL;
+   f->sizelocvars = 0;
+   f->linedefined = 0;
+@@ -123,6 +126,9 @@ Proto *luaF_newproto (lua_State *L) {
+ 
+ 
+ void luaF_freeproto (lua_State *L, Proto *f) {
++#if defined(LUA_CODE_IN_PLACE)
++  if (!f->codeinplace)
++#endif
+   luaM_freearray(L, f->code, f->sizecode);
+   luaM_freearray(L, f->p, f->sizep);
+   luaM_freearray(L, f->k, f->sizek);
 diff --git a/third_party/lua/llimits.h b/third_party/lua/llimits.h
 index d1036f6..3bb13d6 100644
 --- a/third_party/lua/llimits.h
@@ -12,6 +36,20 @@ index d1036f6..3bb13d6 100644
  #define cast_int(i)	cast(int, (i))
  #define cast_uchar(i)	cast(unsigned char, (i))
  
+diff --git a/third_party/lua/lobject.h b/third_party/lua/lobject.h
+index 2408861..3ae204b 100644
+--- a/third_party/lua/lobject.h
++++ b/third_party/lua/lobject.h
+@@ -409,6 +409,9 @@ typedef struct Proto {
+   lu_byte numparams;  /* number of fixed parameters */
+   lu_byte is_vararg;
+   lu_byte maxstacksize;  /* number of registers needed by this function */
++#if defined(LUA_CODE_IN_PLACE)
++  lu_byte codeinplace;  /* 'code' is where the loaded chunk has it: not freed */
++#endif
+   int sizeupvalues;  /* size of 'upvalues' */
+   int sizek;  /* size of 'k' */
+   int sizecode;
 diff --git a/third_party/lua/luaconf.h b/third_party/lua/luaconf.h
 index 9eeeea6..7a7d1ab 100644
 --- a/third_party/lua/luaconf.h
@@ -29,8 +67,107 @@ index 9eeeea6..7a7d1ab 100644
  
  
  /* now the variable definitions */
+diff --git a/third_party/lua/lundump.c b/third_party/lua/lundump.c
+index edf9eb8..16b5625 100644
+--- a/third_party/lua/lundump.c
++++ b/third_party/lua/lundump.c
+@@ -33,8 +33,24 @@ typedef struct {
+   lua_State *L;
+   ZIO *Z;
+   const char *name;
++#if defined(LUA_CODE_IN_PLACE)
++  size_t pos;  /* bytes of the chunk read */
++  int aligned;  /* the console's format: code arrays at multiples of 4 */
++#endif
+ } LoadState;
+ 
++#if defined(LUA_CODE_IN_PLACE)
++/*
++** A chunk whose blocks stay where they are while the function lives (a
++** cart read from the flash): its code arrays, which nothing writes, are
++** used where they are instead of copied, when the chunk has them at a
++** multiple of 4 (format 1, tools/tic_prep.py: 0-3 zeros before each) and
++** the block holds the whole array. Set by the caller around lua_load.
++*/
++int luaU_codeinplace = 0;
++size_t luaU_code_kept, luaU_code_copied;  /* (for a probe) code bytes used in place, copied */
++#endif
++
+ 
+ static l_noret error(LoadState *S, const char *why) {
+   luaO_pushfstring(S->L, "%s: %s precompiled chunk", S->name, why);
+@@ -51,6 +67,9 @@ static l_noret error(LoadState *S, const char *why) {
+ static void LoadBlock (LoadState *S, void *b, size_t size) {
+   if (luaZ_read(S->Z, b, size) != 0)
+     error(S, "truncated");
++#if defined(LUA_CODE_IN_PLACE)
++  S->pos += size;
++#endif
+ }
+ 
+ 
+@@ -112,6 +131,30 @@ static TString *LoadString (LoadState *S, Proto *p) {
+ 
+ static void LoadCode (LoadState *S, Proto *f) {
+   int n = LoadInt(S);
++#if defined(LUA_CODE_IN_PLACE)
++  if (S->aligned) {
++    lu_byte pad[3];
++    size_t k = (4 - (S->pos & 3)) & 3;
++    if (k)
++      LoadBlock(S, pad, k);
++    if (luaU_codeinplace && n > 0 && S->Z->n == 0 && luaZ_fill(S->Z) != EOZ) {
++      S->Z->n++;  /* the array begins the next block (tic_prep.py cuts there): */
++      S->Z->p--;  /* that block read, its first byte not taken */
++    }
++    if (luaU_codeinplace && n > 0 && S->Z->n >= (size_t)n * sizeof(Instruction) &&
++        ((size_t)S->Z->p & (sizeof(Instruction) - 1)) == 0) {
++      f->code = (Instruction *)S->Z->p;
++      f->codeinplace = 1;
++      f->sizecode = n;
++      S->Z->p += (size_t)n * sizeof(Instruction);
++      S->Z->n -= (size_t)n * sizeof(Instruction);
++      S->pos += (size_t)n * sizeof(Instruction);
++      luaU_code_kept += (size_t)n * sizeof(Instruction);
++      return;
++    }
++  }
++  luaU_code_copied += (size_t)n * sizeof(Instruction);
++#endif
+   f->code = luaM_newvector(S->L, n, Instruction);
+   f->sizecode = n;
+   LoadVector(S, f->code, n);
+@@ -244,8 +287,17 @@ static void checkHeader (LoadState *S) {
+   checkliteral(S, LUA_SIGNATURE + 1, "not a");  /* 1st char already checked */
+   if (LoadByte(S) != LUAC_VERSION)
+     error(S, "version mismatch in");
++#if defined(LUA_CODE_IN_PLACE)
++  {
++    lu_byte format = LoadByte(S);
++    if (format != LUAC_FORMAT && format != 1)
++      error(S, "format mismatch in");
++    S->aligned = format == 1;
++  }
++#else
+   if (LoadByte(S) != LUAC_FORMAT)
+     error(S, "format mismatch in");
++#endif
+   checkliteral(S, LUAC_DATA, "corrupted");
+   checksize(S, int);
+   checksize(S, size_t);
+@@ -273,6 +325,10 @@ LClosure *luaU_undump(lua_State *L, ZIO *Z, const char *name) {
+     S.name = name;
+   S.L = L;
+   S.Z = Z;
++#if defined(LUA_CODE_IN_PLACE)
++  S.pos = 1;  /* the signature's first byte, read by f_parser */
++  S.aligned = 0;
++#endif
+   checkHeader(&S);
+   cl = luaF_newLclosure(L, LoadByte(&S));
+   setclLvalue(L, L->top, cl);
 diff --git a/third_party/tic80/src/api/lua.c b/third_party/tic80/src/api/lua.c
-index 6d48a72..867789a 100644
+index 6d48a72..b5bdafe 100644
 --- a/third_party/tic80/src/api/lua.c
 +++ b/third_party/tic80/src/api/lua.c
 @@ -30,6 +30,38 @@
@@ -72,7 +209,7 @@ index 6d48a72..867789a 100644
  static bool initLua(tic_mem* tic, const char* code)
  {
      tic_core* core = (tic_core*)tic;
-@@ -46,7 +78,17 @@ static bool initLua(tic_mem* tic, const char* code)
+@@ -46,7 +78,30 @@ static bool initLua(tic_mem* tic, const char* code)
  
          lua_settop(vm, 0);
  
@@ -81,9 +218,22 @@ index 6d48a72..867789a 100644
 +        // the code compiled on the PC, when the cart carries it (tic.h)
 +        const tic_code* cc = &tic->cart.code;
 +        BytecodeReader reader = {cc, 0};
-+        s32 loaded = code == cc->data && hasBytecode(cc)
-+            ? lua_load(vm, readBytecode, &reader, "=cart", "b")
-+            : luaL_loadstring(vm, code);
++        s32 loaded;
++        if(code == cc->data && hasBytecode(cc))
++        {
++#if defined(LUA_CODE_IN_PLACE)
++            // the pieces are the cart's, where the flash has them for as long
++            // as the core runs: the code arrays are used there (third_party/lua)
++            extern int luaU_codeinplace;
++            luaU_codeinplace = 1;
++#endif
++            loaded = lua_load(vm, readBytecode, &reader, "=cart", "b");
++#if defined(LUA_CODE_IN_PLACE)
++            luaU_codeinplace = 0;
++#endif
++        }
++        else
++            loaded = luaL_loadstring(vm, code);
 +#else
 +        s32 loaded = luaL_loadstring(vm, code);
 +#endif

@@ -50,6 +50,12 @@ build is checked against frame by frame. patches/tic80-console.patch:
   sync() with such a bank does nothing.
 - TIC_CORE_NO_PAUSE_RAM: no second copy of the RAM (96 KB) nor of the
   engine's state (20 KB) for the studio's pause.
+- LUA_CODE_IN_PLACE (third_party/lua): a binary chunk of format 1
+  (tools/tic_prep.py: each function's code at a multiple of 4, no array
+  across two chunk pieces) loaded while luaU_codeinplace is set (the
+  cart's bytecode, which the flash keeps for as long as the core runs)
+  has its code arrays used where they are instead of copied into the
+  heap; luaF_freeproto leaves them. Format 0 chunks load as before.
 - TIC_LAZY_ZBUFFER / TIC_ZBUFFER_FLOAT: ttri()'s depth buffer (261 KB of
   doubles) allocated when a cart first draws with depth, and in floats.
 - TIC_BLIT_ROWS: the picture composed a row at a time, each row handed to

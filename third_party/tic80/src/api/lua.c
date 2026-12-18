@@ -82,9 +82,22 @@ static bool initLua(tic_mem* tic, const char* code)
         // the code compiled on the PC, when the cart carries it (tic.h)
         const tic_code* cc = &tic->cart.code;
         BytecodeReader reader = {cc, 0};
-        s32 loaded = code == cc->data && hasBytecode(cc)
-            ? lua_load(vm, readBytecode, &reader, "=cart", "b")
-            : luaL_loadstring(vm, code);
+        s32 loaded;
+        if(code == cc->data && hasBytecode(cc))
+        {
+#if defined(LUA_CODE_IN_PLACE)
+            // the pieces are the cart's, where the flash has them for as long
+            // as the core runs: the code arrays are used there (third_party/lua)
+            extern int luaU_codeinplace;
+            luaU_codeinplace = 1;
+#endif
+            loaded = lua_load(vm, readBytecode, &reader, "=cart", "b");
+#if defined(LUA_CODE_IN_PLACE)
+            luaU_codeinplace = 0;
+#endif
+        }
+        else
+            loaded = luaL_loadstring(vm, code);
 #else
         s32 loaded = luaL_loadstring(vm, code);
 #endif

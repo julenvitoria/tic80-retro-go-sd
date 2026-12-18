@@ -72,7 +72,7 @@ CHUNK_NAME = {v: k for k, v in CHUNK.items()}
 LUA_BYTECODE = 31          # not TIC-80's: the core's (third_party/tic80/src/cart.c)
 BANK_IMAGE = 30            # not TIC-80's either: bank 0 as it is in memory, in two pieces
 BANK_MORE_LO, BANK_MORE_HI = 29, 28   # banks 1-7 so too, the chunk's bank field the bank's
-PIECE = 65535              # bytes of bytecode a chunk
+PIECE = 65532              # bytes of bytecode a chunk (a multiple of 4: each piece's start stays aligned)
 BANK_SIZE = 65536
 
 # The project format's sections (src/studio/project.c, BinarySections): tag,
@@ -364,8 +364,12 @@ def lua_bytecode(code):
 
 
 def to_console(bc):
-    """a Lua 5.3 binary chunk re-written with 4-byte size_t (the console's):
-    only the header's sizeof(size_t) and the long strings' lengths change"""
+    """a Lua 5.3 binary chunk re-written for the console: 4-byte size_t (the
+    header's sizeof(size_t) and the long strings' lengths), and format 1:
+    0-3 zeros before each function's code, so that it starts at a multiple
+    of 4 from the chunk's start -- the core then runs the code where the
+    flash has it instead of copying it into its heap (LUA_CODE_IN_PLACE,
+    third_party/lua/lundump.c)"""
     if not bc.startswith(LUA_HEADER):
         raise CartError("not Lua 5.3 bytecode")
     p = len(LUA_HEADER)
@@ -373,9 +377,12 @@ def to_console(bc):
     if (sint, sins, sinteger, snum) != (4, 4, 8, 8):
         raise CartError("Lua bytecode of another build")
     out = bytearray(bc[:p]) + bytes([sint, 4, sins, sinteger, snum])
+    out[5] = 1                                   # LUAC_FORMAT 1: the code arrays aligned
     p += 5
     out += bc[p:p + 16]                          # LUAC_INT, LUAC_NUM
     p += 16
+
+    arrays = []                                  # (offset, bytes) of each code array
 
     def take(n):
         nonlocal p
@@ -407,7 +414,10 @@ def to_console(bc):
     def function():
         string()                                 # source
         copy(4 + 4 + 3)                          # lines, params, vararg, stack
-        copy(4 * int_())                         # code
+        n = int_()                               # code, at a multiple of 4
+        out.extend(b"\0" * (-len(out) & 3))
+        arrays.append((len(out), 4 * n))
+        copy(4 * n)
         for _ in range(int_()):                  # constants
             t = take(1)[0]
             out.append(t)
@@ -433,7 +443,42 @@ def to_console(bc):
     function()
     if p != len(bc):
         raise CartError("trailing bytes after the bytecode")
-    return bytes(out)
+    return Bytecode(bytes(out), arrays)
+
+
+class Bytecode(bytes):
+    """the console's bytecode, and where its code arrays are in it"""
+    def __new__(cls, data, arrays):
+        b = super().__new__(cls, data)
+        b.arrays = arrays
+        return b
+
+
+def pieces_of(bytecode):
+    """the bytecode cut into the chunks' pieces (at most PIECE bytes each):
+    a piece ends early, at a multiple of 4, before a code array that would
+    cross into the next one, so that each array of PIECE bytes or less lies
+    whole in one piece and the core can use it where the flash has it; with
+    more than 8 pieces that way, cut at every PIECE bytes as before"""
+    data = bytes(bytecode)
+    cuts, start = [0], 0
+    for off, n in sorted(getattr(bytecode, "arrays", [])):
+        if n == 0 or n > PIECE:
+            continue
+        while off >= start + PIECE:
+            start += PIECE
+            cuts.append(start)
+        if off + n > start + PIECE and off > start:
+            start = off
+            cuts.append(start)
+    while start + PIECE < len(data):
+        start += PIECE
+        cuts.append(start)
+    cuts.append(len(data))
+    out = [data[a:b] for a, b in zip(cuts, cuts[1:]) if b > a]
+    if len(out) > 8:
+        out = [data[k:k + PIECE] for k in range(0, len(data), PIECE)]
+    return out
 
 
 # --------------------------------------------------------------- the cart
@@ -619,10 +664,14 @@ def save(chunks, code, path, bytecode=None, plain=False):
         out += write_chunk(ctype, bank, payload)
     if bytecode:
         # the header comments as the code, the bytecode in pieces after it
-        pieces = [bytecode[k:k + PIECE] for k in range(0, len(bytecode), PIECE)]
+        pieces = pieces_of(bytecode)
         if len(pieces) > 8:
             raise CartError(f"{len(bytecode)} bytes of bytecode: more than 8 chunks")
-        out += write_chunk(CHUNK["CODE"], 0, header_of(code) + b"\0")
+        head = header_of(code) + b"\0"
+        # zeros after the header's end so that the bytecode's first piece
+        # starts at a multiple of 4 in the file (the flash maps it aligned)
+        head += b"\0" * (-(len(out) + 4 + len(head) + 4) & 3)
+        out += write_chunk(CHUNK["CODE"], 0, head)
         for k, piece in enumerate(pieces):
             out += write_chunk(LUA_BYTECODE, k, piece)
         with open(path, "wb") as f:

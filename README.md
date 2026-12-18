@@ -45,7 +45,9 @@ python3 tools/tic_prep.py mygame.tic --info     # what it holds, and what the co
 
 With lupa it compiles the Lua code on the PC: the console then needs
 neither Lua's parser nor the source, which leaves 100 KB and more to the
-game -- large carts fit only so. The cart's sprites, map and sound are
+game -- large carts fit only so; and the compiled code itself is run
+where the flash has it, not copied into memory. The cart's sprites, map
+and sound are
 written as the engine has them in memory, and read from the flash. And
 when `--out-dir` is a card's `roms/tic80`, each cart's own cover goes to
 `covers/tic80` for the launcher. [docs/carts.md](docs/carts.md): the 30

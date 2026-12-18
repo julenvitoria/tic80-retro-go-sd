@@ -265,6 +265,12 @@ int main(int argc, char **argv)
             "created %zu B; heap peak %zu B in %zu allocations; %zu refused\n",
             sizeof(tic_core), sizeof(tic_mem), sizeof(tic_cartridge), sizeof(tic_ram),
             created, heap_peak, heap_allocs, heap_refused);
+#if defined(LUA_CODE_IN_PLACE)
+    {
+        extern size_t luaU_code_kept, luaU_code_copied;
+        fprintf(stderr, "lua code: %zu B used in place, %zu B copied\n", luaU_code_kept, luaU_code_copied);
+    }
+#endif
     tic80_delete(tic);
     return 0;
 }

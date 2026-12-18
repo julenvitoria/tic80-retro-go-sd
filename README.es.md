@@ -46,7 +46,9 @@ python3 tools/tic_prep.py mijuego.tic --info     # qué tiene, y qué no puede e
 
 Con lupa compila el código Lua en el PC: la consola ya no necesita ni el
 compilador de Lua ni el código fuente, y le quedan 100 KB o más al juego --
-los cartuchos grandes solo caben así. Los gráficos, el mapa y los sonidos
+los cartuchos grandes solo caben así; y el propio código compilado se
+ejecuta donde lo tiene la flash, sin copiarlo a memoria. Los gráficos, el
+mapa y los sonidos
 del cartucho se guardan tal como los tiene el motor en memoria, y se leen de
 la flash. Y si `--out-dir` es el `roms/tic80` de una tarjeta, la portada de
 cada cartucho va a `covers/tic80` para el menú.
