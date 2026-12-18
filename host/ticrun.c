@@ -22,7 +22,7 @@
    host/console_heap.c: TLSF in pools of the console's sizes, 540, 100 and
    48 KB), so a cart that finds no room for one block in a fragmented heap
    fails here as there (Deadly Skeltons: 494 KB was enough capped, not 688
-   in pools). --pools sets the pools' sizes in KB (default 536,100,48, what
+   in pools). --pools sets the pools' sizes in KB (default 539,102,55,7, what
    the console's log line "tic80: heap ..." says); a refusal prints the frame,
    the size, and what was free then, in all and in each pool's largest
    block; --big prints every allocation of at least that many bytes. The PC
@@ -96,7 +96,7 @@ static int console_heap;
 static uint64_t frame_no;
 unsigned int ticrun_seed;                   /* Lua's hash seed (src/glue.h): TICRUN_SEED */
 static size_t big_alloc;                    /* --big: allocations this large are printed */
-static size_t pool_kb[3] = {536, 100, 48};  /* --pools */
+static size_t pool_kb[4] = {539, 102, 55, 7};   /* --pools, KB (the console's log line) */
 
 struct th_census { size_t used_n, used_b, free_n, free_b, small_n, small_b; size_t by16[9]; };
 void th_census(struct th_census *c);
@@ -282,7 +282,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--console-heap")) console_heap = 1;
         else if (!strcmp(argv[i], "--pools") && i + 1 < argc) {
             char *s = argv[++i];
-            for (int k = 0; k < 3 && *s; k++) {
+            for (int k = 0; k < 4; k++) pool_kb[k] = 0;
+            for (int k = 0; k < 4 && *s; k++) {
                 pool_kb[k] = strtoul(s, &s, 10);
                 if (*s == ',') s++;
             }
@@ -310,11 +311,12 @@ int main(int argc, char **argv)
     fseek(f, 0, SEEK_SET);
     if (console_heap) {
         /* RAM_EMU's block, DTCM's and the AHB part, as the console has them
-           (its log: 536 KB + 100 KB + 48 KB), each 4 KB aligned */
-        size_t sz[3];
-        for (int k = 0; k < 3; k++) sz[k] = pool_kb[k] * 1024;
-        for (int k = 0; k < 3; k++) {
+           (its log: 539 KB + 102 KB + 55 KB + the ITCM's 7 KB), each 4 KB aligned */
+        size_t sz[4];
+        for (int k = 0; k < 4; k++) sz[k] = pool_kb[k] * 1024;
+        for (int k = 0; k < 4 && sz[k]; k++) {
             uintptr_t a = ((uintptr_t)__real_malloc(sz[k] + 4096) + 4095) & ~(uintptr_t)4095;
+            if (getenv("TICRUN_ZERO")) memset((void *)a, 0, sz[k]);   /* (a cart reading memory never written) */
             if (!(k == 0 ? tic_heap_init((void *)a, sz[k]) : tic_heap_add((void *)a, sz[k]))) {
                 fprintf(stderr, "console heap: pool %d refused\n", k);
                 return 1;

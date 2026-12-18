@@ -558,13 +558,14 @@ static void fail(const char *what, const char *detail)
 
 /* -------------------------------------------------------------------- main */
 
-/* A block for the heap with its start rounded up and its end down to 4 KB,
-   and no more than cap */
+/* A block for the heap with its start rounded up and its end down to 8
+   bytes (all TLSF needs; at 4 KB, as it was, the three blocks lost 13 KB:
+   AHB 48 KB of 55, DTCM 100 of 102), and no more than cap */
 static void *heap_block(void *p, size_t n, size_t cap, size_t *out)
 {
     *out = 0;
     if (!p) return NULL;
-    uintptr_t a = ((uintptr_t)p + 4095) & ~(uintptr_t)4095, e = ((uintptr_t)p + n) & ~(uintptr_t)4095;
+    uintptr_t a = ((uintptr_t)p + 7) & ~(uintptr_t)7, e = ((uintptr_t)p + n) & ~(uintptr_t)7;
     if (e <= a) return NULL;
     *out = e - a < cap ? e - a : cap;
     return (void *)a;
@@ -607,9 +608,22 @@ void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
         void *p = heap_block(ahb_malloc(ahb_n), ahb_n, AHB_HEAP_MAX, &ahb_n);
         if (!tic_heap_add(p, ahb_n)) ahb_n = 0;
     }
-    tic_heap_size = (uint32_t)(heap_n + dtc_n + ahb_n);
-    printf("tic80: heap %u KB + DTCM %u KB (of %u free) + AHB %u KB (of %u free)\n", (unsigned)(heap_n >> 10),
-           (unsigned)(dtc_n >> 10), (unsigned)(dn >> 10), (unsigned)(ahb_n >> 10), (unsigned)(an >> 10));
+    /* what the ITCM has after the core's code, ~7.6 KB: Lua's objects there
+       as anywhere (the M7 reads and writes data in its ITCM at full speed).
+       The firmware's logo cache asks it for 8 KB blocks, which the core's
+       code already leaves no room for (and it copes); itc_malloc says no
+       with 0xffffffff, not NULL */
+    size_t in = itc_get_free_size(), itc_n = 0;
+    if (in > 4096 + 256) {
+        itc_n = in - 256;
+        void *p = itc_malloc(itc_n);
+        if (p == (void *)0xffffffff) p = NULL;
+        p = heap_block(p, itc_n, SIZE_MAX, &itc_n);
+        if (!tic_heap_add(p, itc_n)) itc_n = 0;
+    }
+    tic_heap_size = (uint32_t)(heap_n + dtc_n + ahb_n + itc_n);
+    printf("tic80: heap %u KB + DTCM %u KB (of %u free) + AHB %u KB (of %u free) + ITCM %u B\n", (unsigned)(heap_n >> 10),
+           (unsigned)(dtc_n >> 10), (unsigned)(dn >> 10), (unsigned)(ahb_n >> 10), (unsigned)(an >> 10), (unsigned)itc_n);
     tic_stage = ST_HEAP;
 
     if (!ACTIVE_FILE || !ACTIVE_FILE->path[0]) fail("no game selected", NULL);
