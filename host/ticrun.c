@@ -27,7 +27,17 @@
    the size, and what was free then, in all and in each pool's largest
    block; --big prints every allocation of at least that many bytes. The PC
    build must be 32-bit (M32=1). --dump-bank writes bank 0 as the engine
-   loaded it (tools/tic_prep.py's bank image is checked so). */
+   loaded it (tools/tic_prep.py's bank image is checked so).
+
+   TICRUN_SEED=N sets Lua's string hash seed (src/glue.h; 0 by default). A
+   cart near the heap's limit lives or dies by the order its strings are
+   freed in, so one run proves nothing: Last in Space, played 2 minutes,
+   died in 2 of 8 seeds, and in 6 of 8 once the command line moved the
+   stack (the seed mixes in addresses). Compare an allocator change over
+   many seeds, never over one run. (2026-12-18: two heaps for small and big
+   blocks, a best fit within TLSF's class, a 24 KB reserve and 12 KB more
+   heap all died as often or more; at its death the heap is full: 5,170
+   blocks, 3,864 of 64 bytes or less, 20 KB of headers.) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,6 +94,7 @@ extern ptrdiff_t (*lua_gc_room)(void);
 extern volatile uint32_t tic_heap_fails, tic_heap_fail_size, tic_heap_fail_free, tic_heap_fail_largest;
 static int console_heap;
 static uint64_t frame_no;
+unsigned int ticrun_seed;                   /* Lua's hash seed (src/glue.h): TICRUN_SEED */
 static size_t big_alloc;                    /* --big: allocations this large are printed */
 static size_t pool_kb[3] = {536, 100, 48};  /* --pools */
 
@@ -287,6 +298,7 @@ int main(int argc, char **argv)
         } else if (argv[i][0] != '-') cart = argv[i];
         else { fprintf(stderr, "unknown option %s\n", argv[i]); return 2; }
     }
+    if (getenv("TICRUN_SEED")) ticrun_seed = (unsigned)strtoul(getenv("TICRUN_SEED"), NULL, 0);
     if (!cart) {
         fprintf(stderr, "usage: ticrun CART.tic [--frames N] [--shot F,..] [--out DIR] [--wav FILE] [--press F:BUTTONS,..]\n");
         return 2;

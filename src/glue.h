@@ -71,5 +71,6 @@ static inline int tic_d2i(double n, long long *p)
    time in it, so that a run repeats -- how a short heap fails depends on the
    order the strings are freed in (third_party/lua/lstate.c) */
 #if defined(TICRUN_FIXED_SEED)
-#define luai_makeseed() 0U
+extern unsigned int ticrun_seed;            /* host/ticrun.c: TICRUN_SEED, 0 by default */
+#define luai_makeseed() ticrun_seed
 #endif
