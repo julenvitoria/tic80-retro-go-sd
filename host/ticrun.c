@@ -37,7 +37,12 @@
    many seeds, never over one run. (2026-12-18: two heaps for small and big
    blocks, a best fit within TLSF's class, a 24 KB reserve and 12 KB more
    heap all died as often or more; at its death the heap is full: 5,170
-   blocks, 3,864 of 64 bytes or less, 20 KB of headers.) */
+   blocks, 3,864 of 64 bytes or less, 20 KB of headers. 21 KB more heap --
+   8-byte, not 4 KB, aligned blocks and the ITCM's leftover -- took Last in
+   Space's deaths from 12 to 2 of 16 seeds.) TICRUN_ZERO=1 zeroes the pools
+   first. A cart whose tables have objects for keys (pairs() in address
+   order: Deadly Skeltons) draws otherwise with another layout of the pools;
+   that is not a fault. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

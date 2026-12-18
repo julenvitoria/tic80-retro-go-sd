@@ -76,7 +76,7 @@ the pause menu's **Mouse** forces it on or off (kept for that cart).
 - **Sound:** the four channels at 44100 Hz, mono.
 - **Saves:** the cart's persistent memory (`pmem`) is kept in
   `/data/tic80/<cart>.pmem`. retro-go's save states are not supported yet.
-- **Memory:** 684 KB for the engine (135 KB of it) and the cart's Lua data;
+- **Memory:** 704 KB for the engine (135 KB of it) and the cart's Lua data;
   Lua's values take 12 bytes, not the ARM's 16, and its garbage collector
   works faster when the heap runs short. Most carts fit; one that keeps more
   data stops with "not enough memory" (TIC-80's big `quest` demo, 1.2 MB,

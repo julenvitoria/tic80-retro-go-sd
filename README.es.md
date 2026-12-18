@@ -78,7 +78,7 @@ dice `-- input: mouse`), y se va cuando pide los botones y no el ratón;
 - **Sonido:** los cuatro canales a 44100 Hz, en mono.
 - **Partidas:** la memoria persistente del cartucho (`pmem`) se guarda en
   `/data/tic80/<cartucho>.pmem`. Los save states de retro-go aún no están.
-- **Memoria:** 684 KB para el motor (135 KB de ellos) y los datos de Lua del
+- **Memoria:** 704 KB para el motor (135 KB de ellos) y los datos de Lua del
   cartucho; los valores de Lua ocupan 12 bytes, no los 16 del ARM, y su
   recolector de basura trabaja más deprisa cuando el montón va justo. La
   mayoría caben; uno que guarde más datos se para con "not enough memory" (le
