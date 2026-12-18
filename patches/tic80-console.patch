@@ -343,7 +343,7 @@ index edf9eb8..16b5625 100644
    cl = luaF_newLclosure(L, LoadByte(&S));
    setclLvalue(L, L->top, cl);
 diff --git a/third_party/lua/lvm.c b/third_party/lua/lvm.c
-index cc43d87..1b38363 100644
+index cc43d87..f7314f5 100644
 --- a/third_party/lua/lvm.c
 +++ b/third_party/lua/lvm.c
 @@ -315,7 +315,12 @@ static int LEintfloat (lua_Integer i, lua_Number f) {
@@ -401,7 +401,7 @@ index cc43d87..1b38363 100644
      lua_Integer r = m % n;
      if (r != 0 && (m ^ n) < 0)  /* 'm/n' would be non-integer negative? */
        r += n;  /* correct result for different rounding */
-@@ -762,9 +785,37 @@ void luaV_finishOp (lua_State *L) {
+@@ -762,23 +785,67 @@ void luaV_finishOp (lua_State *L) {
    lua_assert(base <= L->top && L->top < L->stack + L->stacksize); \
  }
  
@@ -439,7 +439,39 @@ index cc43d87..1b38363 100644
  
  
  /*
-@@ -790,11 +841,63 @@ void luaV_execute (lua_State *L) {
+ ** copy of 'luaV_gettable', but protecting the call to potential
+ ** metamethod (which can reallocate the stack)
+ */
++#if defined(LUA_NUM_COMPARE)
++/*
++** A table read or written by the VM: a short string key (a field, a global:
++** every call of TIC-80's API reads its function so) or an integer one goes
++** to its own lookup at once, not through luaH_get's switch
++*/
++static inline __attribute__((always_inline)) const TValue *luaH_get_vm (Table *t, const TValue *key) {
++  if (ttisshrstring(key)) return luaH_getshortstr(t, tsvalue(key));
++  if (ttisinteger(key)) return luaH_getint(t, ivalue(key));
++  return luaH_get(t, key);
++}
++#define LUAH_GET_VM luaH_get_vm
++#else
++#define LUAH_GET_VM luaH_get
++#endif
++
+ #define gettableProtected(L,t,k,v)  { const TValue *slot; \
+-  if (luaV_fastget(L,t,k,slot,luaH_get)) { setobj2s(L, v, slot); } \
++  if (luaV_fastget(L,t,k,slot,LUAH_GET_VM)) { setobj2s(L, v, slot); } \
+   else Protect(luaV_finishget(L,t,k,v,slot)); }
+ 
+ 
+ /* same for 'luaV_settable' */
+ #define settableProtected(L,t,k,v) { const TValue *slot; \
+-  if (!luaV_fastset(L,t,k,slot,luaH_get,v)) \
++  if (!luaV_fastset(L,t,k,slot,LUAH_GET_VM,v)) \
+     Protect(luaV_finishset(L,t,k,v,slot)); }
+ 
+ 
+@@ -790,11 +857,63 @@ void luaV_execute (lua_State *L) {
    StkId base;
    ci->callstatus |= CIST_FRESH;  /* fresh invocation of 'luaV_execute" */
   newframe:  /* reentry point when frame changes (call/return) */
@@ -503,7 +535,7 @@ index cc43d87..1b38363 100644
    for (;;) {
      Instruction i;
      StkId ra;
-@@ -1078,20 +1181,76 @@ void luaV_execute (lua_State *L) {
+@@ -1078,20 +1197,76 @@ void luaV_execute (lua_State *L) {
          vmbreak;
        }
        vmcase(OP_JMP) {
@@ -580,7 +612,7 @@ index cc43d87..1b38363 100644
        vmcase(OP_LT) {
          Protect(
            if (luaV_lessthan(L, RKB(i), RKC(i)) != GETARG_A(i))
-@@ -1110,6 +1269,7 @@ void luaV_execute (lua_State *L) {
+@@ -1110,6 +1285,7 @@ void luaV_execute (lua_State *L) {
          )
          vmbreak;
        }
@@ -588,7 +620,7 @@ index cc43d87..1b38363 100644
        vmcase(OP_TEST) {
          if (GETARG_C(i) ? l_isfalse(ra) : !l_isfalse(ra))
              ci->u.l.savedpc++;
-@@ -1188,6 +1348,7 @@ void luaV_execute (lua_State *L) {
+@@ -1188,6 +1364,7 @@ void luaV_execute (lua_State *L) {
          }
        }
        vmcase(OP_FORLOOP) {
@@ -596,7 +628,7 @@ index cc43d87..1b38363 100644
          if (ttisinteger(ra)) {  /* integer loop? */
            lua_Integer step = ivalue(ra + 2);
            lua_Integer idx = intop(+, ivalue(ra), step); /* increment index */
-@@ -1254,6 +1415,7 @@ void luaV_execute (lua_State *L) {
+@@ -1254,6 +1431,7 @@ void luaV_execute (lua_State *L) {
        }
        vmcase(OP_TFORLOOP) {
          l_tforloop:

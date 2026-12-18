@@ -822,14 +822,30 @@ static unsigned lua_wdog_n;
 ** copy of 'luaV_gettable', but protecting the call to potential
 ** metamethod (which can reallocate the stack)
 */
+#if defined(LUA_NUM_COMPARE)
+/*
+** A table read or written by the VM: a short string key (a field, a global:
+** every call of TIC-80's API reads its function so) or an integer one goes
+** to its own lookup at once, not through luaH_get's switch
+*/
+static inline __attribute__((always_inline)) const TValue *luaH_get_vm (Table *t, const TValue *key) {
+  if (ttisshrstring(key)) return luaH_getshortstr(t, tsvalue(key));
+  if (ttisinteger(key)) return luaH_getint(t, ivalue(key));
+  return luaH_get(t, key);
+}
+#define LUAH_GET_VM luaH_get_vm
+#else
+#define LUAH_GET_VM luaH_get
+#endif
+
 #define gettableProtected(L,t,k,v)  { const TValue *slot; \
-  if (luaV_fastget(L,t,k,slot,luaH_get)) { setobj2s(L, v, slot); } \
+  if (luaV_fastget(L,t,k,slot,LUAH_GET_VM)) { setobj2s(L, v, slot); } \
   else Protect(luaV_finishget(L,t,k,v,slot)); }
 
 
 /* same for 'luaV_settable' */
 #define settableProtected(L,t,k,v) { const TValue *slot; \
-  if (!luaV_fastset(L,t,k,slot,luaH_get,v)) \
+  if (!luaV_fastset(L,t,k,slot,LUAH_GET_VM,v)) \
     Protect(luaV_finishset(L,t,k,v,slot)); }
 
 

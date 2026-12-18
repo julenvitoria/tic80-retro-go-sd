@@ -83,6 +83,9 @@ build is checked against frame by frame. patches/tic80-console.patch:
   numbers in the VM (LTnum/LEnum in line), OP_EQ two values of one simple
   type, as Lua 5.4 does, instead of a call to luaV_lessthan, luaV_lessequal
   or luaV_equalobj; tables, userdata and mixed numbers still go there.
+  The VM's table reads and writes send a short string key (a field, a
+  global: each call of the API reads its function so) or an integer one to
+  its own lookup at once, not through luaH_get's switch.
 - LUA_INT32_DIV (third_party/lua/lvm.c): integer // and % of two values that
   fit in 32 bits with a 32-bit divide (the ARM's SDIV), not libgcc's 64-bit
   routine; the same results (-1 and 0 are handled before).
