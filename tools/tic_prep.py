@@ -25,7 +25,13 @@ can:
   the parser nor the source: 100 KB and more of memory a large cart. The
   code chunk keeps the header comments and the tags the engine reads
   (script, input, saveid); the bytecode goes in chunks of type 31, which
-  TIC-80 itself skips. Without lupa, or with --text, the code stays text.
+  TIC-80 itself skips: pieces of up to 64 KB, cut so that no function's
+  code array crosses from one into the next; or, when one array is longer
+  than a piece (Dunkman's main function, 90 KB) or the pieces would be
+  more than 8, the whole bytecode in one chunk whose size has 24 bits, the
+  header's fourth byte (unused by TIC-80) its high 8. The core reads the
+  arrays where the flash has them. Without lupa, or with --text, the code
+  stays text.
 - Text code is stored uncompressed (a CHUNK_CODE_ZIP is inflated here) as
   one chunk ending in a zero byte, which the core reads in place, from the
   flash, instead of copying it.
@@ -122,8 +128,10 @@ def read_chunks(data):
     """[(type, bank, payload)] of a .tic image"""
     out, p = [], 0
     while p + 4 <= len(data):
-        b0, size, _temp = data[p], struct.unpack_from("<H", data, p + 1)[0], data[p + 3]
+        b0, size, temp = data[p], struct.unpack_from("<H", data, p + 1)[0], data[p + 3]
         ctype, bank = b0 & 31, b0 >> 5
+        if ctype == LUA_BYTECODE:
+            size |= temp << 16              # a piece's size has 24 bits
         p += 4
         if size == 0 and ctype in (CHUNK["CODE"], CHUNK["BINARY"]):
             size = BANK_SIZE
@@ -134,6 +142,11 @@ def read_chunks(data):
 
 def write_chunk(ctype, bank, payload):
     n = len(payload)
+    if ctype == LUA_BYTECODE:
+        # the core's own chunk: 24 bits of size, the fourth byte the high 8
+        if n >= 1 << 24:
+            raise CartError(f"{n} bytes of bytecode")
+        return bytes([ctype | (bank << 5)]) + struct.pack("<H", n & 0xFFFF) + bytes([n >> 16]) + payload
     if n > BANK_SIZE or (n == BANK_SIZE and ctype not in (CHUNK["CODE"], CHUNK["BINARY"])):
         raise CartError(f"chunk {CHUNK_NAME.get(ctype, ctype)} of {n} bytes")
     return bytes([ctype | (bank << 5)]) + struct.pack("<H", n & 0xFFFF) + b"\0" + payload
@@ -464,12 +477,16 @@ def pieces_of(bytecode):
     """the bytecode cut into the chunks' pieces (at most PIECE bytes each):
     a piece ends early, at a multiple of 4, before a code array that would
     cross into the next one, so that each array of PIECE bytes or less lies
-    whole in one piece and the core can use it where the flash has it; with
-    more than 8 pieces that way, cut at every PIECE bytes as before"""
+    whole in one piece and the core can use it where the flash has it. An
+    array longer than a piece, or more than 8 pieces that way: the whole
+    bytecode in one piece (a chunk of 24-bit size), every array in place"""
     data = bytes(bytecode)
+    arrays = sorted(getattr(bytecode, "arrays", []))
+    if any(n > PIECE for _, n in arrays):
+        return [data]
     cuts, start = [0], 0
-    for off, n in sorted(getattr(bytecode, "arrays", [])):
-        if n == 0 or n > PIECE:
+    for off, n in arrays:
+        if n == 0:
             continue
         while off >= start + PIECE:
             start += PIECE
@@ -482,9 +499,7 @@ def pieces_of(bytecode):
         cuts.append(start)
     cuts.append(len(data))
     out = [data[a:b] for a, b in zip(cuts, cuts[1:]) if b > a]
-    if len(out) > 8:
-        out = [data[k:k + PIECE] for k in range(0, len(data), PIECE)]
-    return out
+    return out if len(out) <= 8 else [data]
 
 
 # --------------------------------------------------------------- the cart

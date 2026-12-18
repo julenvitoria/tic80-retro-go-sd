@@ -95,7 +95,10 @@ build is checked against frame by frame. patches/tic80-console.patch:
   the bank's): sync() reads them in place, copies one it writes to, and
   reads a bank the cart has nothing in as zeros, as TIC-80 does.
 - Lua bytecode in chunks of type 31, loaded with lua_load a piece at a time
-  (tools/tic_prep.py compiles the cart's Lua on the PC).
+  (tools/tic_prep.py compiles the cart's Lua on the PC); a piece's size has
+  24 bits, the chunk header's fourth byte the high 8, so that a cart with a
+  function longer than 64 KB (Dunkman) has its bytecode in one piece and
+  every code array in place.
 - Lua's cast_num and lua_numbertointeger only defined if not already: with
   TIC_FAST_I2D src/glue.h defines them to go through the FPU's 32-bit VCVT
   when the value fits (the ARM has no 64-bit conversion; libgcc's software

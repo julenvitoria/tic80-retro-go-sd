@@ -274,12 +274,16 @@ void tic_cart_load(tic_cartridge* cart, const u8* buffer, s32 size)
             ptr += sizeof(Chunk);
 
 #if defined(TIC_CART_CODE_EXTERNAL)
-            // Lua bytecode (tic.h): its pieces in place, numbered by the bank
+            // Lua bytecode (tic.h): its pieces in place, numbered by the bank;
+            // a piece's size has 24 bits, temp the high 8 (tools/tic_prep.py:
+            // the whole bytecode in one piece when a function's code is
+            // longer than 64 KB)
             if(chunk->type == CHUNK_LUA_BYTECODE && !chunk_cart)
             {
+                s32 n = retro_le_to_cpu16(chunk->size) | (s32)chunk->temp << 16;
                 cart->code.bytecode[chunk->bank] = ptr;
-                cart->code.bytecode_size[chunk->bank] = MIN(chunkSize(chunk), (s32)(end - ptr));
-                ptr += chunkSize(chunk);
+                cart->code.bytecode_size[chunk->bank] = MIN(n, (s32)(end - ptr));
+                ptr += n;
                 continue;
             }
 #endif
