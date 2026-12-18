@@ -10,6 +10,11 @@
 #include "lua.h"
 #include "lauxlib.h"
 
+/* Lua's hash seed (src/glue.h, TICRUN_FIXED_SEED): ticrun.c sets it from
+   TICRUN_SEED; the compiler only needs it defined -- the seed does not reach
+   the bytecode */
+unsigned int ticrun_seed;
+
 static int writer(lua_State *L, const void *p, size_t n, void *ud)
 {
     (void)L;
