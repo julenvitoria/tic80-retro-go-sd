@@ -17,8 +17,9 @@ against the original on the PC.
 - No game is included: carts are their authors'. TIC-80's own demos are
   in [tests/carts](tests/carts).
 
-**State:** it runs under gwemu (the console emulator): TIC-80's demos start,
-draw and play. It has not been tried on a real console yet.
+**State:** it runs on the console (a Zelda Game & Watch): of 123 carts tried
+there on 2026-12-18, 121 run -- 75 at 60 fps, 30 between 30 and 59, 16
+below 30. Palette restarts itself; a few large carts run out of memory.
 
 ## On the SD card
 

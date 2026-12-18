@@ -17,9 +17,10 @@ comprobado fotograma a fotograma contra el original en el PC.
 - No trae juegos: los cartuchos son de sus autores. Las demos del propio
   TIC-80 están en [tests/carts](tests/carts).
 
-**Estado:** funciona en gwemu (el emulador de la consola): las demos de
-TIC-80 arrancan, se ven y se juegan. Todavía no se ha probado en una consola
-real.
+**Estado:** funciona en la consola (una Game & Watch de Zelda): de 123
+cartuchos probados en ella el 18-12-2026 van 121, 75 a 60 f/s, 30 entre 30 y
+59 y 16 por debajo de 30. Palette se reinicia sola; algunos cartuchos grandes
+se quedan sin memoria.
 
 ## En la tarjeta SD
 
