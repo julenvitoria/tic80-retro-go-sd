@@ -1162,7 +1162,7 @@ index 98c1a80..873a1f4 100644
 +}
 +#endif
 diff --git a/third_party/tic80/src/core/core.c b/third_party/tic80/src/core/core.c
-index 8c89ce9..3c1cb9b 100644
+index 8c89ce9..0cd5d01 100644
 --- a/third_party/tic80/src/core/core.c
 +++ b/third_party/tic80/src/core/core.c
 @@ -30,6 +30,9 @@
@@ -1304,7 +1304,71 @@ index 8c89ce9..3c1cb9b 100644
          core->data->start = core->pause.time.start + core->data->counter(core->data->data) - core->pause.time.paused;
          memory->input.data = core->pause.input;
      }
-@@ -1011,6 +1078,19 @@ static inline void blitRowOffset(const tic_vram* v0, const tic_vram* v1, const t
+@@ -743,6 +810,28 @@ static inline bool updbdr(tic_mem* tic, s32 row, u32* ptr, tic_blit_callback clb
+     return changed;
+ }
+ 
++#if defined(TIC_BLIT_WORDS)
++// The console builds with -mno-unaligned-access: there an 8-byte memcpy() to
++// or from a pointer of unknown alignment is a call to memcpy, and the row blit
++// made one for every two pixels -- 16,000 calls, some 2.5 ms, a frame. The
++// screen's rows (120 bytes) and the output rows are word-aligned: two aligned
++// words instead, with a byte-wise fallback should a row ever not be.
++typedef u32 __attribute__((may_alias)) u32_alias;
++
++static inline u64 loadWord64(const u8* p)
++{
++    if(((uintptr_t)p & 3) == 0)
++    {
++        const u32_alias* w = (const u32_alias*)p;
++        return w[0] | (u64)w[1] << 32;
++    }
++
++    u64 word;
++    memcpy(&word, p, sizeof word);
++    return word;
++}
++#endif
++
+ static inline bool rowIsClear(const u8* src, u8 clearPair)
+ {
+     enum
+@@ -753,8 +842,12 @@ static inline bool rowIsClear(const u8* src, u8 clearPair)
+ 
+     for(s32 i = 0; i < Words; i++)
+     {
++#if defined(TIC_BLIT_WORDS)
++        u64 word = loadWord64(src + i * sizeof(word));
++#else
+         u64 word;
+         memcpy(&word, src + i * sizeof(word), sizeof(word));
++#endif
+ 
+         if(word != want) return false;
+     }
+@@ -775,8 +868,12 @@ static inline bool rowHasNoClear(const u8* src, u8 clear)
+ 
+     for(s32 i = 0; i < Words; i++)
+     {
++#if defined(TIC_BLIT_WORDS)
++        u64 word = loadWord64(src + i * sizeof(word));
++#else
+         u64 word;
+         memcpy(&word, src + i * sizeof(word), sizeof(word));
++#endif
+         const u64 x = word ^ pattern;
+ 
+         if((x - ones) & ~x & high) return false;
+@@ -793,7 +890,7 @@ static inline void buildPairs(u64* pairs, const tic_blitpal* pal)
+ 
+ static inline void storePair(u32* dst, u64 pair)
+ {
+-#if RETRO_IS_BIG_ENDIAN
++#if RETRO_IS_BIG_ENDIAN || defined(TIC_BLIT_WORDS)
+     dst[0] = (u32)pair;
+     dst[1] = (u32)(pair >> 32);
+ #else
+@@ -1011,6 +1108,19 @@ static inline void blitRowOffset(const tic_vram* v0, const tic_vram* v1, const t
  static inline void scanline(tic_mem* memory, s32 row, void* data);
  static inline void border(tic_mem* memory, s32 row, void* data);
  
@@ -1324,7 +1388,7 @@ index 8c89ce9..3c1cb9b 100644
  void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
  {
      tic_core* core = (tic_core*)tic;
-@@ -1056,8 +1136,11 @@ void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
+@@ -1056,8 +1166,11 @@ void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
  
  #define UPDBDR() updbdr(tic, row, rowPtr, clb, &pal0, &pal1, &src0, &src1)
  
@@ -1337,7 +1401,7 @@ index 8c89ce9..3c1cb9b 100644
  
      for(; row != TIC80_FULLHEIGHT - TIC80_MARGIN_BOTTOM; ++row)
      {
-@@ -1074,10 +1157,16 @@ void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
+@@ -1074,10 +1187,16 @@ void tic_core_blit_ex(tic_mem* tic, tic_blit_callback clb)
              blitRowOffset(v0, v1, &pal0, &pal1, rowPtr, row, pairs0, pairs1);
  
          rowPtr += TIC80_WIDTH + TIC80_MARGIN_RIGHT;
@@ -1355,7 +1419,7 @@ index 8c89ce9..3c1cb9b 100644
  
  #undef UPDBDR
  }
-@@ -1130,6 +1219,9 @@ tic_mem* tic_core_create(s32 samplerate, tic80_pixel_color_format format)
+@@ -1130,6 +1249,9 @@ tic_mem* tic_core_create(s32 samplerate, tic80_pixel_color_format format)
  {
      tic_core* core = (tic_core*)malloc(sizeof(tic_core));
      memset(core, 0, sizeof(tic_core));
@@ -1365,7 +1429,7 @@ index 8c89ce9..3c1cb9b 100644
  
      tic80* product = &core->memory.product;
  
-@@ -1144,14 +1236,24 @@ tic_mem* tic_core_create(s32 samplerate, tic80_pixel_color_format format)
+@@ -1144,14 +1266,24 @@ tic_mem* tic_core_create(s32 samplerate, tic80_pixel_color_format format)
      // not guaranteed by malloc.
      // Additionally, allocate TIC80_FULLHEIGHT + 1 lines to minimize glitches in linear scaling mode.
      product->screen = linearAlloc(TIC80_FULLWIDTH * (TIC80_FULLHEIGHT + 1) * sizeof(u32));

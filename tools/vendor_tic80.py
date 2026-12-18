@@ -105,6 +105,11 @@ build is checked against frame by frame. patches/tic80-console.patch:
   memcpy is a byte loop). Pacman 80 calls spr() some 800 times a frame; drawTile's own
   time there fell by 43 % on the PC. The same frames in 112 carts and in
   tests/carts/tiles.lua, which draws tiles every way spr() and map() can.
+- TIC_BLIT_WORDS (core/core.c): the row blit's 8-byte loads and stores
+  (a pair of pixels, a word of the screen) as two aligned 32-bit words. The
+  console builds with -mno-unaligned-access, so memcpy() to a pointer of
+  unknown alignment was a call: 16,000 calls a frame, memcpy 12.7 % of the
+  console's time in Pacman 80.
 - TIC_LAZY_ZBUFFER / TIC_ZBUFFER_FLOAT: ttri()'s depth buffer (261 KB of
   doubles) allocated when a cart first draws with depth, and in floats.
 - TIC_BLIT_ROWS: the picture composed a row at a time, each row handed to

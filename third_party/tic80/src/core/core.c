@@ -810,6 +810,28 @@ static inline bool updbdr(tic_mem* tic, s32 row, u32* ptr, tic_blit_callback clb
     return changed;
 }
 
+#if defined(TIC_BLIT_WORDS)
+// The console builds with -mno-unaligned-access: there an 8-byte memcpy() to
+// or from a pointer of unknown alignment is a call to memcpy, and the row blit
+// made one for every two pixels -- 16,000 calls, some 2.5 ms, a frame. The
+// screen's rows (120 bytes) and the output rows are word-aligned: two aligned
+// words instead, with a byte-wise fallback should a row ever not be.
+typedef u32 __attribute__((may_alias)) u32_alias;
+
+static inline u64 loadWord64(const u8* p)
+{
+    if(((uintptr_t)p & 3) == 0)
+    {
+        const u32_alias* w = (const u32_alias*)p;
+        return w[0] | (u64)w[1] << 32;
+    }
+
+    u64 word;
+    memcpy(&word, p, sizeof word);
+    return word;
+}
+#endif
+
 static inline bool rowIsClear(const u8* src, u8 clearPair)
 {
     enum
@@ -820,8 +842,12 @@ static inline bool rowIsClear(const u8* src, u8 clearPair)
 
     for(s32 i = 0; i < Words; i++)
     {
+#if defined(TIC_BLIT_WORDS)
+        u64 word = loadWord64(src + i * sizeof(word));
+#else
         u64 word;
         memcpy(&word, src + i * sizeof(word), sizeof(word));
+#endif
 
         if(word != want) return false;
     }
@@ -842,8 +868,12 @@ static inline bool rowHasNoClear(const u8* src, u8 clear)
 
     for(s32 i = 0; i < Words; i++)
     {
+#if defined(TIC_BLIT_WORDS)
+        u64 word = loadWord64(src + i * sizeof(word));
+#else
         u64 word;
         memcpy(&word, src + i * sizeof(word), sizeof(word));
+#endif
         const u64 x = word ^ pattern;
 
         if((x - ones) & ~x & high) return false;
@@ -860,7 +890,7 @@ static inline void buildPairs(u64* pairs, const tic_blitpal* pal)
 
 static inline void storePair(u32* dst, u64 pair)
 {
-#if RETRO_IS_BIG_ENDIAN
+#if RETRO_IS_BIG_ENDIAN || defined(TIC_BLIT_WORDS)
     dst[0] = (u32)pair;
     dst[1] = (u32)(pair >> 32);
 #else
