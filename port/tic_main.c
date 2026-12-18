@@ -455,6 +455,14 @@ void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
     odroid_system_init(APP_ID, SAMPLE_RATE);
     odroid_system_emu_init(&no_state, &no_state, &screenshot, &core_shutdown, &sleep_wake, NULL, NULL);
     lcd_clear_buffers();
+    /* the panel at TIC-80's 60 frames a second. The firmware's own 60 is
+       59.64 Hz (PLL3 at 6 MHz, 100,608 dots a refresh) while the sound's
+       DMA takes a frame's 735 samples 60.00003 times a second (PLL2 for
+       44,100: 44,100.02): the ring ran short every 2.75 s and a frame went
+       unshown. In millihertz the firmware sets PLL3's fractional divider
+       (since 42899458; the ABI this core needs is later): 59.99978 Hz, a
+       frame's drift in an hour */
+    lcd_set_refresh_rate(60000);
 
     if (!heap_mem || !tic_heap_init(heap_mem, heap_n)) fail("no memory for the heap", NULL);
     size_t dn = dtc_get_free_size(), an = ahb_get_free_size(), dtc_n = 0, ahb_n = 0;
