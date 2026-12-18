@@ -245,7 +245,9 @@ static void audio_submit(void)
         uint16_t tl = ring_tail;
         int due = (int)(e - snd_edges) * FRAME_SAMPLES;
         int took = (tl - snd_tail) & (RING - 1);
-        if (due > took && !muted && tic_frames > 8 && (int)(e - snd_edges) <= QUEUE + 4)
+        /* (muted as well: the ring is played at volume 0, taken all the same --
+           with the volume at its minimum this counted nothing) */
+        if (due > took && tic_frames > 8 && (int)(e - snd_edges) <= QUEUE + 4)
             tic_snd_under += (uint32_t)(due - took);
         snd_edges = e;
         snd_tail = tl;
