@@ -44,8 +44,16 @@
 #define FRAME_SAMPLES   (SAMPLE_RATE / TIC80_FRAMERATE)
 #define LCD_W           GW_LCD_WIDTH
 #define LCD_H           GW_LCD_HEIGHT
-#define RAM_RESERVE     (8 * 1024)
-#define AHB_LEAVE       (24 * 1024)
+/* What the heap leaves the firmware while a cart runs. RAM_EMU: nothing of
+   the firmware's takes from it then (its ram_malloc is the launcher's: the
+   covers, the lists); 1 KB to spare. AHB, the firmware's own malloc: the
+   flash cache's table (4 KB, made when a cart is cached), the save slots'
+   list, the files it opens (a FILE and its 1 KB buffer); 12 KB covers them.
+   Each was a guess at 8 and 24 KB: 19 KB more heap, and Last in Space,
+   played 2 minutes on the PC with the console's sizes, died in 2 of 16
+   seeds instead of 9 */
+#define RAM_RESERVE     (1 * 1024)
+#define AHB_LEAVE       (12 * 1024)
 #define DTCM_HEAP_MAX   (128 * 1024)
 #define AHB_HEAP_MAX    (96 * 1024)
 
