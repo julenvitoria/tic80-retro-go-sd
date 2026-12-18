@@ -159,6 +159,118 @@ static void take_row(s32 row, const u32 *pixels)
     for (int k = 1; k < out_count[sy]; k++) memcpy(first + k * LCD_W, first, LCD_W * 2);
 }
 
+/* ------------------------------------------------------------------- mouse */
+
+/* A cart played with the mouse (its "-- input: mouse", or the pause menu's
+   Mouse: On): the D-pad moves a pointer, faster the longer it is held, A is
+   the left button and B the right; GAME and TIME stay TIC's X and Y. The
+   pointer is drawn over the frame, as TIC-80's own window draws it (the
+   engine does not): an arrow for the system's cursors, or the sprite the
+   cart chose for it (poke 0x3FFB), its colour 0 left out. */
+#define MOUSE_KEY "TicMouse"
+enum { MOUSE_AUTO, MOUSE_ON, MOUSE_OFF };
+static int mouse_setting;                   /* kept (odroid_settings) */
+static int mouse_x = TIC80_WIDTH / 2 * 16, mouse_y = TIC80_HEIGHT / 2 * 16;   /* in 1/16 pixels */
+static int mouse_speed;                     /* 1/16 pixels a frame */
+static void mouse_auto_frame(void);
+static char mouse_value[8];
+static const char *const mouse_names[] = { "Auto", "On", "Off" };
+
+/* Auto: by what the cart asked for in the last half second (api/luaapi.c's
+   tic_input_used): the mouse and no buttons, the pointer; buttons and no
+   mouse, the D-pad; both or neither, as it was -- at first as its metadata
+   says ("-- input: mouse"; MineTic and Powder Game do not say it, and ask
+   for the mouse in their menus, keys and buttons in a text field) */
+static bool auto_mouse, auto_known;
+static uint32_t mouse_asked = 1000, buttons_asked = 1000;   /* frames since each was asked for */
+
+static void mouse_auto_frame(void)
+{
+    uint32_t u = tic_input_used;
+    tic_input_used = 0;
+    mouse_asked = (u & 2) ? 0 : mouse_asked + 1;
+    buttons_asked = (u & 1) ? 0 : buttons_asked + 1;
+    if (!auto_known && (u & 3)) {
+        auto_known = true;
+        auto_mouse = tic->input.mouse && !tic->input.gamepad;
+    }
+    bool m = mouse_asked < 30, b = buttons_asked < 30;
+    if (m && !b) auto_mouse = true;
+    if (b && !m) auto_mouse = false;
+}
+
+static bool mouse_mode(void)
+{
+    if (mouse_setting != MOUSE_AUTO) return mouse_setting == MOUSE_ON;
+    return auto_mouse;
+}
+
+/* the pointer moved by the D-pad's bits of pad: 1 pixel a frame at first,
+   up to 4 after 0.4 s held */
+static void mouse_update(u8 pad)
+{
+    int dx = ((pad >> 3) & 1) - ((pad >> 2) & 1), dy = ((pad >> 1) & 1) - (pad & 1);
+    if (dx || dy) mouse_speed = mouse_speed < 16 ? 16 : mouse_speed < 64 ? mouse_speed + 2 : 64;
+    else mouse_speed = 0;
+    mouse_x += dx * mouse_speed;
+    mouse_y += dy * mouse_speed;
+    if (mouse_x < 0) mouse_x = 0;
+    if (mouse_x > (TIC80_WIDTH - 1) * 16) mouse_x = (TIC80_WIDTH - 1) * 16;
+    if (mouse_y < 0) mouse_y = 0;
+    if (mouse_y > (TIC80_HEIGHT - 1) * 16) mouse_y = (TIC80_HEIGHT - 1) * 16;
+    tic80_mouse *m = &tic->ram->input.mouse;
+    m->x = (u8)(mouse_x / 16 + TIC80_OFFSET_LEFT);
+    m->y = (u8)(mouse_y / 16 + TIC80_OFFSET_TOP);
+    m->btns = 0;
+    m->left = (pad >> 4) & 1;
+    m->right = (pad >> 5) & 1;
+}
+
+/* a TIC pixel of the pointer, scaled as the picture is (3 to 4 across) */
+static void pointer_pixel(uint16_t *fb, int x, int y, uint16_t c)
+{
+    if (x < 0 || x >= TIC80_WIDTH || y < 0 || y >= TIC80_HEIGHT) return;
+    int x0 = x * 4 / 3, x1 = (x + 1) * 4 / 3;
+    for (int k = 0; k < out_count[y]; k++) {
+        uint16_t *d = fb + (OUT_Y + out_first[y] + k) * LCD_W;
+        for (int i = x0; i < x1; i++) d[i] = c;
+    }
+}
+
+static void draw_pointer(uint16_t *fb)
+{
+    int px = mouse_x / 16, py = mouse_y / 16;
+    if (tic->ram->vram.vars.cursor.system) {
+        static const char *const arrow[] = {
+            "1", "11", "121", "1221", "12221", "122221", "12211", "11 21",
+        };
+        for (int r = 0; r < 8; r++)
+            for (int c = 0; arrow[r][c]; c++)
+                if (arrow[r][c] != ' ') pointer_pixel(fb, px + c, py + r, arrow[r][c] == '1' ? 0x0000 : 0xFFFF);
+        return;
+    }
+    const tic_tile *t = &tic->ram->sprites.data[tic->ram->vram.vars.cursor.sprite];
+    for (int r = 0; r < 8; r++)
+        for (int c = 0; c < 8; c++) {
+            int i = r * 8 + c, ci = (t->data[i >> 1] >> ((i & 1) * 4)) & 15;
+            if (!ci) continue;
+            const tic_rgb *rgb = &tic->ram->vram.palette.colors[ci];
+            pointer_pixel(fb, px + c, py + r,
+                          (uint16_t)(((rgb->r & 0xF8) << 8) | ((rgb->g & 0xFC) << 3) | (rgb->b >> 3)));
+        }
+}
+
+static bool mouse_cb(odroid_dialog_choice_t *option, odroid_dialog_event_t event, uint32_t repeat)
+{
+    (void)repeat;
+    if (event == ODROID_DIALOG_PREV) mouse_setting = (mouse_setting + 2) % 3;
+    if (event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_ENTER) mouse_setting = (mouse_setting + 1) % 3;
+    if (event == ODROID_DIALOG_PREV || event == ODROID_DIALOG_NEXT || event == ODROID_DIALOG_ENTER)
+        odroid_settings_app_int32_set(MOUSE_KEY, mouse_setting);
+    snprintf(option->value, 8, "%s", mouse_names[mouse_setting]);
+    return false;
+}
+
 /* the frame's picture into the back buffer -- once a pending swap is done
    (until the vblank the buffer is still on the glass): the main loop waits
    for it before the frame, so the wait is not counted as the frame's work */
@@ -166,6 +278,7 @@ static void compose(void)
 {
     row_fb = lcd_get_active_buffer();
     tic_core_blit(tic);
+    if (mouse_mode()) draw_pointer(row_fb);
     drawn = row_fb;
 }
 
@@ -395,6 +508,11 @@ static u64 freq(void *data) { (void)data; return 1000; }
 /* tic80_tick without its blit: the blit is made only for a frame shown */
 static void tick(bool draw, u8 pad)
 {
+    mouse_auto_frame();
+    if (mouse_mode()) {
+        mouse_update(pad);
+        pad &= 0xC0;                         /* the D-pad and A, B are the mouse's */
+    }
     tic->ram->input.gamepads.first.data = pad;
     static tic_tick_data data;           /* the engine keeps a pointer to it (core->data) */
     data = (tic_tick_data){
@@ -510,7 +628,8 @@ void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
     }
 
     audio_restart();
-    odroid_dialog_choice_t options[] = { ODROID_DIALOG_CHOICE_LAST };
+    mouse_setting = (int)odroid_settings_app_int32_get(MOUSE_KEY, MOUSE_AUTO);
+    if (mouse_setting < MOUSE_AUTO || mouse_setting > MOUSE_OFF) mouse_setting = MOUSE_AUTO;
     tic_stage = ST_RUNNING;
     common_emu_enable_dwt_cycles();
     uint32_t pmem_tick = HAL_GetTick();
@@ -525,6 +644,11 @@ void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
         if (draw || ++skip_run > 3) { draw = true; skip_run = 0; }
         odroid_gamepad_state_t joy;
         odroid_input_read_gamepad(&joy);
+        snprintf(mouse_value, sizeof mouse_value, "%s", mouse_names[mouse_setting]);
+        odroid_dialog_choice_t options[] = {
+            { 100, "Mouse", mouse_value, 1, &mouse_cb },
+            ODROID_DIALOG_CHOICE_LAST,
+        };
         common_emu_input_loop(&joy, options, &repaint);
 
         if (draw) wait_swap();

@@ -28,6 +28,13 @@
 #include <lualib.h>
 #include <ctype.h>
 
+#if defined(TIC_INPUT_USAGE)
+// what a cart has asked for so far: 1 its buttons (btn, btnp), 2 the mouse,
+// 4 keys -- a port picks its input from it (a mouse cart that never names
+// the mouse in its metadata)
+u32 tic_input_used;
+#endif
+
 extern bool parse_note(const char* noteStr, s32* note, s32* octave);
 
 static inline s32 getLuaNumber(lua_State* lua, s32 index)
@@ -707,6 +714,9 @@ static s32 lua_clip(lua_State* lua)
 
 static s32 lua_btnp(lua_State* lua)
 {
+#if defined(TIC_INPUT_USAGE)
+    tic_input_used |= 1;
+#endif
     tic_core* core = getLuaCore(lua);
     tic_mem* tic = (tic_mem*)core;
 
@@ -766,6 +776,9 @@ static s32 lua_btnr(lua_State* lua)
 
 static s32 lua_btn(lua_State* lua)
 {
+#if defined(TIC_INPUT_USAGE)
+    tic_input_used |= 1;
+#endif
     tic_core* core = getLuaCore(lua);
     tic_mem* tic = (tic_mem*)core;
 
@@ -1242,6 +1255,9 @@ static s32 lua_reset(lua_State* lua)
 
 static s32 lua_key(lua_State* lua)
 {
+#if defined(TIC_INPUT_USAGE)
+    tic_input_used |= 4;
+#endif
     tic_core* core = getLuaCore(lua);
     tic_mem* tic = &core->memory;
 
@@ -1274,6 +1290,9 @@ static s32 lua_key(lua_State* lua)
 
 static s32 lua_keyp(lua_State* lua)
 {
+#if defined(TIC_INPUT_USAGE)
+    tic_input_used |= 4;
+#endif
     tic_core* core = getLuaCore(lua);
     tic_mem* tic = &core->memory;
 
@@ -1616,6 +1635,9 @@ static s32 lua_exit(lua_State* lua)
 
 static s32 lua_mouse(lua_State* lua)
 {
+#if defined(TIC_INPUT_USAGE)
+    tic_input_used |= 2;
+#endif
     tic_core* core = getLuaCore(lua);
 
     {

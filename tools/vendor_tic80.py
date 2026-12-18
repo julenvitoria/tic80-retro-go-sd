@@ -60,6 +60,10 @@ build is checked against frame by frame. patches/tic80-console.patch:
   instruction's code from the end of each one through a table of label
   addresses (GCC's labels as values, as Lua 5.4's ljumptab.h) instead of
   the switch at the loop's head.
+- TIC_INPUT_USAGE (api/luaapi.c): tic_input_used, what a cart has asked
+  for -- 1 buttons (btn, btnp), 2 the mouse, 4 keys -- from which the port
+  turns its mouse pointer on and off (a mouse cart that never names the
+  mouse in its metadata).
 - TIC_LAZY_ZBUFFER / TIC_ZBUFFER_FLOAT: ttri()'s depth buffer (261 KB of
   doubles) allocated when a cart first draws with depth, and in floats.
 - TIC_BLIT_ROWS: the picture composed a row at a time, each row handed to

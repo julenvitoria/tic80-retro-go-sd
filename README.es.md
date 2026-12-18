@@ -64,6 +64,12 @@ tic80.com, probados.
 | GAME, TIME (y START, SELECT en la consola de Zelda) | X (A), Y (S) |
 | PAUSE/SET | el menú de retro-go |
 
+Un cartucho que se juega con ratón tiene un puntero: la cruceta lo mueve
+(más rápido cuanto más rato se mantiene), A es el botón izquierdo y B el
+derecho. Aparece solo cuando el cartucho pide el ratón y no los botones (o
+dice `-- input: mouse`), y se va cuando pide los botones y no el ratón;
+**Mouse** en el menú de pausa lo fuerza a sí o a no (se guarda).
+
 ## Con qué puede contar un cartucho
 
 - **Imagen:** 240x136 escalada a 320x181, con el color del borde arriba y
@@ -76,7 +82,8 @@ tic80.com, probados.
   enough memory" (le pasa a la demo grande `quest` de TIC-80). De los 30 más
   jugados de tic80.com van 20 y 7 se quedan sin memoria
   ([docs/cartuchos.md](docs/cartuchos.md)).
-- No hay: teclado ni ratón, el editor, `fft()`/`vqt()` (leen silencio).
+- No hay: teclado (el ratón es el puntero de la cruceta), el editor,
+  `fft()`/`vqt()` (leen silencio).
 
 ## Compilar
 

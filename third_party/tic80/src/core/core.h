@@ -250,6 +250,9 @@ typedef struct
 #if defined(TIC_BLIT_ROWS)
 // the port's: each composed row of the picture (core.c, tic_core_blit_ex)
 extern void (*tic_blit_row_hook)(s32 row, const u32* pixels);
+#if defined(TIC_INPUT_USAGE)
+extern u32 tic_input_used;  // api/luaapi.c: 1 buttons, 2 mouse, 4 keys asked for
+#endif
 #endif
 
 void tic_core_tick_io(tic_mem* memory);

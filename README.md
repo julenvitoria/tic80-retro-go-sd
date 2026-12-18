@@ -62,6 +62,12 @@ most played carts of tic80.com, tried.
 | GAME, TIME (and START, SELECT on the Zelda console) | X (A), Y (S) |
 | PAUSE/SET | retro-go's menu |
 
+A cart played with the mouse gets a pointer: the D-pad moves it (faster
+the longer it is held), A is the left button and B the right. It comes by
+itself when the cart asks for the mouse and not for buttons (or says
+`-- input: mouse`), and goes when it asks for buttons and not the mouse;
+the pause menu's **Mouse** forces it on or off (kept).
+
 ## What a cart can count on
 
 - **Picture:** 240x136 scaled to 320x181, the border's colour above and
@@ -73,8 +79,8 @@ most played carts of tic80.com, tried.
   data. Most carts fit; one that keeps more data stops with "not enough
   memory" (TIC-80's big `quest` demo does). Of tic80.com's 30 most played,
   20 run and 7 run out of memory ([docs/carts.md](docs/carts.md)).
-- Not available: keyboard and mouse, the studio, `fft()`/`vqt()` (they read
-  silence).
+- Not available: the keyboard (the mouse is the D-pad's pointer), the
+  studio, `fft()`/`vqt()` (they read silence).
 
 ## Building
 
