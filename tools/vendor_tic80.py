@@ -95,6 +95,9 @@ build is checked against frame by frame. patches/tic80-console.patch:
   core's pointer read from the closure's upvalue (argCore), math.floor's
   argument floored in place. On the PC: Mario Bros 10 %, Wolf 80 13 %,
   Raycast Racer 15 % fewer instructions, the same frames in 155 carts.
+  mget(x, y) with two numbers answered in lua_mget itself, the map read
+  as tic_api_mget reads it: Miko Blade calls it some 47,000 times a
+  frame; on the console, in play, 15.0 -> 16.9 fps, load 325 -> 291 %.
 - TIC_TILE32 (core/draw.c): a 4bpp tile drawn whole at scale 1, not
   rotated (flipped or not), with the usual palette -- the identity, some
   colors transparent -- goes a row at a time: one 32-bit load of its 8

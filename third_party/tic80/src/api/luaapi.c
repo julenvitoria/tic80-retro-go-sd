@@ -930,6 +930,39 @@ static s32 lua_spr(lua_State* lua)
 
 static s32 lua_mget(lua_State* lua)
 {
+#if defined(LUA_TIC_FAST)
+    // mget(x, y) with two numbers, read in place as argS32() reads them, and
+    // the map read here as tic_api_mget() (core->api.mget, always) reads it:
+    // a cart can call it tens of thousands of times a frame (Miko Blade on
+    // the console: some 47,000), and the calls around the read were most of
+    // its cost
+    {
+        const TValue* a = lua->ci->func + 1;
+
+        if(lua->top == a + 2)
+        {
+            const TValue* b = a + 1;
+            s32 x, y;
+
+            if(ttisinteger(a) && ivalue(a) == (lua_Integer)(s32)ivalue(a)) x = (s32)ivalue(a);
+            else if(ttisfloat(a)) x = (s32)fltvalue(a);
+            else goto slow;
+
+            if(ttisinteger(b) && ivalue(b) == (lua_Integer)(s32)ivalue(b)) y = (s32)ivalue(b);
+            else if(ttisfloat(b)) y = (s32)fltvalue(b);
+            else goto slow;
+
+            const tic_mem* tic = (const tic_mem*)argCore(lua);
+            u8 value = (u32)x < TIC_MAP_WIDTH && (u32)y < TIC_MAP_HEIGHT
+                ? tic->ram->map.data[y * TIC_MAP_WIDTH + x] : 0;
+
+            setivalue(lua->top, value);
+            lua->top++;
+            return 1;
+        }
+    }
+slow:;
+#endif
     s32 top = lua_gettop(lua);
 
     if(top == 2)
