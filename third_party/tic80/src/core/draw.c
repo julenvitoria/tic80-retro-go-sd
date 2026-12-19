@@ -64,9 +64,24 @@ static tic_tilesheet getTileSheetFromSegment(tic_mem* memory, u8 segment)
     return tic_tilesheet_get(segment, src);
 }
 
+#if defined(TIC_TILE32)
+// getPalette()'s table, and what drawTile4Rows() needs of it: the transparent
+// colors as a bit mask, and whether every other color maps to itself. Found
+// once for each table made, not once for each tile: map() draws up to 510
+// tiles with one table, and the scan of its 16 entries was 40% of drawTile's
+// time in Bokdown on the console. Only getPalette() writes this table.
+static u8 paletteMapping[TIC_PALETTE_SIZE];
+static u32 paletteKeys;
+static bool paletteIdentity;
+#endif
+
 static u8* getPalette(tic_mem* tic, u8* colors, u8 count)
 {
+#if defined(TIC_TILE32)
+    u8* mapping = paletteMapping;
+#else
     static u8 mapping[TIC_PALETTE_SIZE];
+#endif
     for(s32 i = 0; i < TIC_PALETTE_SIZE; i++)
         mapping[i] = tic_tool_peek4(tic->ram->vram.mapping, i);
     for(s32 i = 0; i < count; i++)
@@ -76,6 +91,19 @@ static u8* getPalette(tic_mem* tic, u8* colors, u8 count)
             mapping[colors[i]] = TRANSPARENT_COLOR;
         }
     }
+#if defined(TIC_TILE32)
+    u32 keys = 0;
+    bool identity = true;
+    for(u32 i = 0; i < TIC_PALETTE_SIZE; i++)
+    {
+        if(mapping[i] == TRANSPARENT_COLOR)
+            keys |= 1u << i;
+        else if(mapping[i] != i)
+            identity = false;
+    }
+    paletteKeys = keys;
+    paletteIdentity = identity;
+#endif
     return mapping;
 }
 
@@ -548,13 +576,20 @@ static bool drawTile4Rows(tic_core* core, const u8* ptr, u32 offset, const u8* m
 
     u32 keys = 0;
 
-    for(u32 i = 0; i < TIC_PALETTE_SIZE; i++)
+    if(mapping == paletteMapping)
     {
-        if(mapping[i] == TRANSPARENT_COLOR)
-            keys |= 1u << i;
-        else if(mapping[i] != i)
+        if(!paletteIdentity)
             return false;
+        keys = paletteKeys;
     }
+    else
+        for(u32 i = 0; i < TIC_PALETTE_SIZE; i++)
+        {
+            if(mapping[i] == TRANSPARENT_COLOR)
+                keys |= 1u << i;
+            else if(mapping[i] != i)
+                return false;
+        }
 
     const u32 shift = (u32)(x & 7) * 4;
     u8* dst = screenData(core) + (u32)(y * (TIC80_WIDTH / 2) + (x >> 3) * 4);

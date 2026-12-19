@@ -105,6 +105,11 @@ build is checked against frame by frame. patches/tic80-console.patch:
   memcpy is a byte loop). Pacman 80 calls spr() some 800 times a frame; drawTile's own
   time there fell by 43 % on the PC. The same frames in 112 carts and in
   tests/carts/tiles.lua, which draws tiles every way spr() and map() can.
+  getPalette() finds what this path needs of its table (the transparent
+  colors' mask, whether the rest is the identity) when it makes the table,
+  not once a tile: map() draws up to 510 tiles with one table, and that
+  scan was 40 % of drawTile's time in Bokdown on the console (in play
+  33 -> 60 fps, load 101-109 % -> 91-96 %).
 - TIC_TRI_UNROLL (core/draw.c): the triangles' loops over their three
   vertices unrolled (#pragma GCC unroll 3), so the barycentric weights stay
   in registers instead of being loaded, added and stored for every pixel of

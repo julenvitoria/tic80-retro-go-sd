@@ -1490,10 +1490,55 @@ index ad52308..6dcd595 100644
  void tic_core_set_keyboard_state(tic_mem* memory, const bool* keys);
  void tic_core_sound_tick_start(tic_mem* memory);
 diff --git a/third_party/tic80/src/core/draw.c b/third_party/tic80/src/core/draw.c
-index 0f8a295..bf73ab5 100644
+index 0f8a295..60be96d 100644
 --- a/third_party/tic80/src/core/draw.c
 +++ b/third_party/tic80/src/core/draw.c
-@@ -510,6 +510,84 @@ static void drawTilePairsOriented(tic_core* core, const u8* ptr, u32 offset, u32
+@@ -64,9 +64,24 @@ static tic_tilesheet getTileSheetFromSegment(tic_mem* memory, u8 segment)
+     return tic_tilesheet_get(segment, src);
+ }
+ 
++#if defined(TIC_TILE32)
++// getPalette()'s table, and what drawTile4Rows() needs of it: the transparent
++// colors as a bit mask, and whether every other color maps to itself. Found
++// once for each table made, not once for each tile: map() draws up to 510
++// tiles with one table, and the scan of its 16 entries was 40% of drawTile's
++// time in Bokdown on the console. Only getPalette() writes this table.
++static u8 paletteMapping[TIC_PALETTE_SIZE];
++static u32 paletteKeys;
++static bool paletteIdentity;
++#endif
++
+ static u8* getPalette(tic_mem* tic, u8* colors, u8 count)
+ {
++#if defined(TIC_TILE32)
++    u8* mapping = paletteMapping;
++#else
+     static u8 mapping[TIC_PALETTE_SIZE];
++#endif
+     for(s32 i = 0; i < TIC_PALETTE_SIZE; i++)
+         mapping[i] = tic_tool_peek4(tic->ram->vram.mapping, i);
+     for(s32 i = 0; i < count; i++)
+@@ -76,6 +91,19 @@ static u8* getPalette(tic_mem* tic, u8* colors, u8 count)
+             mapping[colors[i]] = TRANSPARENT_COLOR;
+         }
+     }
++#if defined(TIC_TILE32)
++    u32 keys = 0;
++    bool identity = true;
++    for(u32 i = 0; i < TIC_PALETTE_SIZE; i++)
++    {
++        if(mapping[i] == TRANSPARENT_COLOR)
++            keys |= 1u << i;
++        else if(mapping[i] != i)
++            identity = false;
++    }
++    paletteKeys = keys;
++    paletteIdentity = identity;
++#endif
+     return mapping;
+ }
+ 
+@@ -510,6 +538,91 @@ static void drawTilePairsOriented(tic_core* core, const u8* ptr, u32 offset, u32
      }
  }
  
@@ -1535,13 +1580,20 @@ index 0f8a295..bf73ab5 100644
 +
 +    u32 keys = 0;
 +
-+    for(u32 i = 0; i < TIC_PALETTE_SIZE; i++)
++    if(mapping == paletteMapping)
 +    {
-+        if(mapping[i] == TRANSPARENT_COLOR)
-+            keys |= 1u << i;
-+        else if(mapping[i] != i)
++        if(!paletteIdentity)
 +            return false;
++        keys = paletteKeys;
 +    }
++    else
++        for(u32 i = 0; i < TIC_PALETTE_SIZE; i++)
++        {
++            if(mapping[i] == TRANSPARENT_COLOR)
++                keys |= 1u << i;
++            else if(mapping[i] != i)
++                return false;
++        }
 +
 +    const u32 shift = (u32)(x & 7) * 4;
 +    u8* dst = screenData(core) + (u32)(y * (TIC80_WIDTH / 2) + (x >> 3) * 4);
@@ -1578,7 +1630,7 @@ index 0f8a295..bf73ab5 100644
  // clang-format off
  #define DRAW_TILE_BODY(X, Y) do {\
      for(s32 py=sy; py < ey; py++, y++) \
-@@ -570,6 +648,15 @@ static void drawTile(tic_core* core, tic_tileptr* tile, s32 x, s32 y, u8* mappin
+@@ -570,6 +683,15 @@ static void drawTile(tic_core* core, tic_tileptr* tile, s32 x, s32 y, u8* mappin
          y += sy;
          x += sx;
  
@@ -1594,7 +1646,7 @@ index 0f8a295..bf73ab5 100644
          if((destX & 1) == 0 && (is4bpp || is2bpp || is1bpp))
          {
              bool opaque = true;
-@@ -1052,7 +1139,22 @@ void tic_api_rect(tic_mem* memory, s32 x, s32 y, s32 width, s32 height, u32 colo
+@@ -1052,7 +1174,22 @@ void tic_api_rect(tic_mem* memory, s32 x, s32 y, s32 width, s32 height, u32 colo
          drawRect(core, x, y, width, height, c1);
  }
  
@@ -1618,7 +1670,7 @@ index 0f8a295..bf73ab5 100644
  // Set once ttri() with depth may have written to ZBuffer. While it is false, ZBuffer is all
  // zeros and cls() does not need to clear its 261 KB again.
  static bool ZBufferDirty = false;
-@@ -1072,7 +1174,7 @@ void tic_api_cls(tic_mem* tic, u8 color)
+@@ -1072,7 +1209,7 @@ void tic_api_cls(tic_mem* tic, u8 color)
  
          if(ZBufferDirty)
          {
@@ -1627,7 +1679,7 @@ index 0f8a295..bf73ab5 100644
              ZBufferDirty = false;
          }
      }
-@@ -1087,7 +1189,7 @@ void tic_api_cls(tic_mem* tic, u8 color)
+@@ -1087,7 +1224,7 @@ void tic_api_cls(tic_mem* tic, u8 color)
                  drawHLine(core, x, y, width, color);
  
                  if(ZBufferDirty)
@@ -1636,7 +1688,7 @@ index 0f8a295..bf73ab5 100644
              }
      }
  }
-@@ -1799,6 +1901,17 @@ typedef struct
+@@ -1799,6 +1936,17 @@ typedef struct
  
  typedef tic_color (*PixelShader)(const ShaderAttr* a, s32 pixel);
  
@@ -1654,7 +1706,7 @@ index 0f8a295..bf73ab5 100644
  static inline double edgeFn(const Vec2* a, const Vec2* b, const Vec2* c)
  {
      return (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
-@@ -1854,6 +1967,7 @@ static DRAW_ALWAYS_INLINE void drawTriBody(tic_mem* tic, const Vec2* v0, const V
+@@ -1854,6 +2002,7 @@ static DRAW_ALWAYS_INLINE void drawTriBody(tic_mem* tic, const Vec2* v0, const V
      Vec2 d[3];
      Vec3 s;
  
@@ -1662,7 +1714,7 @@ index 0f8a295..bf73ab5 100644
      for(s32 i = 0; i != COUNT_OF(s.d); ++i)
      {
          // pixel center
-@@ -1871,6 +1985,7 @@ static DRAW_ALWAYS_INLINE void drawTriBody(tic_mem* tic, const Vec2* v0, const V
+@@ -1871,6 +2020,7 @@ static DRAW_ALWAYS_INLINE void drawTriBody(tic_mem* tic, const Vec2* v0, const V
  
      for(s32 y = min.y, start = min.y * TIC80_WIDTH + min.x; y < max.y; ++y, start += TIC80_WIDTH)
      {
@@ -1670,7 +1722,7 @@ index 0f8a295..bf73ab5 100644
          for(s32 i = 0; i != COUNT_OF(a.w.d); ++i)
              a.w.d[i] = s.d[i];
  
-@@ -1883,10 +1998,12 @@ static DRAW_ALWAYS_INLINE void drawTriBody(tic_mem* tic, const Vec2* v0, const V
+@@ -1883,10 +2033,12 @@ static DRAW_ALWAYS_INLINE void drawTriBody(tic_mem* tic, const Vec2* v0, const V
                      tic_tool_poke4(screen, (u32)pixel, color);
              }
  
@@ -1683,7 +1735,7 @@ index 0f8a295..bf73ab5 100644
          for(s32 i = 0; i != COUNT_OF(s.d); ++i)
              s.d[i] += d[i].y;
      }
-@@ -2084,17 +2201,19 @@ static inline bool shaderStart(const ShaderAttr* a, Vec3* vars, s32 pixel)
+@@ -2084,17 +2236,19 @@ static inline bool shaderStart(const ShaderAttr* a, Vec3* vars, s32 pixel)
  
      if(data->depth)
      {
@@ -1704,7 +1756,7 @@ index 0f8a295..bf73ab5 100644
      for(s32 i = 0; i != COUNT_OF(a->v); ++i)
      {
          const TexVert* t = (TexVert*)a->v[i];
-@@ -2114,7 +2233,7 @@ static inline tic_color shaderEnd(const ShaderAttr* a, const Vec3* vars, s32 pix
+@@ -2114,7 +2268,7 @@ static inline tic_color shaderEnd(const ShaderAttr* a, const Vec3* vars, s32 pix
      TexData* data = a->data;
  
      if(data->depth && color != TRANSPARENT_COLOR)
@@ -1713,7 +1765,7 @@ index 0f8a295..bf73ab5 100644
  
      return color;
  }
-@@ -2196,6 +2315,7 @@ static inline void shaderUV(const ShaderAttr* a, Vec3* vars)
+@@ -2196,6 +2350,7 @@ static inline void shaderUV(const ShaderAttr* a, Vec3* vars)
  {
      vars->x = vars->y = 0;
  
@@ -1721,7 +1773,7 @@ index 0f8a295..bf73ab5 100644
      for(s32 i = 0; i != COUNT_OF(a->v); ++i)
      {
          const TexVert* t = (TexVert*)a->v[i];
-@@ -2738,6 +2858,10 @@ void tic_api_ttri(tic_mem* tic,
+@@ -2738,6 +2893,10 @@ void tic_api_ttri(tic_mem* tic,
  
      if(depth)
      {
