@@ -18,7 +18,7 @@ comprobado fotograma a fotograma contra el original en el PC.
   TIC-80 están en [tests/carts](tests/carts).
 
 **Estado:** funciona en la consola (una Game & Watch de Zelda): de 123
-cartuchos probados en ella el 18-12-2026 van 121, 78 a 60 f/s, 28 entre 30 y
+cartuchos probados en ella el 19-12-2026 van 121, 83 a 60 f/s, 23 entre 30 y
 59 y 15 por debajo de 30. Palette se reinicia sola; algunos cartuchos grandes
 se quedan sin memoria.
 
