@@ -1901,6 +1901,17 @@ typedef struct
 
 typedef tic_color (*PixelShader)(const ShaderAttr* a, s32 pixel);
 
+// TIC_TRI_UNROLL: the triangles' loops over their three vertices unrolled.
+// Left as loops, GCC keeps the barycentric weights in memory -- they are
+// indexed by the loop's counter -- and loads, adds and stores all three for
+// every pixel of the bounding box; unrolled, they stay in registers. The same
+// operations in the same order: the same pixels.
+#if defined(TIC_TRI_UNROLL) && defined(__GNUC__) && !defined(__clang__)
+#define TRI_UNROLL _Pragma("GCC unroll 3")
+#else
+#define TRI_UNROLL
+#endif
+
 static inline double edgeFn(const Vec2* a, const Vec2* b, const Vec2* c)
 {
     return (b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x);
@@ -1956,6 +1967,7 @@ static DRAW_ALWAYS_INLINE void drawTriBody(tic_mem* tic, const Vec2* v0, const V
     Vec2 d[3];
     Vec3 s;
 
+    TRI_UNROLL
     for(s32 i = 0; i != COUNT_OF(s.d); ++i)
     {
         // pixel center
@@ -1973,6 +1985,7 @@ static DRAW_ALWAYS_INLINE void drawTriBody(tic_mem* tic, const Vec2* v0, const V
 
     for(s32 y = min.y, start = min.y * TIC80_WIDTH + min.x; y < max.y; ++y, start += TIC80_WIDTH)
     {
+        TRI_UNROLL
         for(s32 i = 0; i != COUNT_OF(a.w.d); ++i)
             a.w.d[i] = s.d[i];
 
@@ -1985,10 +1998,12 @@ static DRAW_ALWAYS_INLINE void drawTriBody(tic_mem* tic, const Vec2* v0, const V
                     tic_tool_poke4(screen, (u32)pixel, color);
             }
 
+            TRI_UNROLL
             for(s32 i = 0; i != COUNT_OF(a.w.d); ++i)
                 a.w.d[i] += d[i].x;
         }
 
+        TRI_UNROLL
         for(s32 i = 0; i != COUNT_OF(s.d); ++i)
             s.d[i] += d[i].y;
     }
@@ -2186,6 +2201,7 @@ static inline bool shaderStart(const ShaderAttr* a, Vec3* vars, s32 pixel)
 
     if(data->depth)
     {
+        TRI_UNROLL
         for(s32 i = 0; i != COUNT_OF(a->v); ++i)
         {
             const TexVert* t = (TexVert*)a->v[i];
@@ -2197,6 +2213,7 @@ static inline bool shaderStart(const ShaderAttr* a, Vec3* vars, s32 pixel)
         else
             return false;
     }
+    TRI_UNROLL
     for(s32 i = 0; i != COUNT_OF(a->v); ++i)
     {
         const TexVert* t = (TexVert*)a->v[i];
@@ -2298,6 +2315,7 @@ static inline void shaderUV(const ShaderAttr* a, Vec3* vars)
 {
     vars->x = vars->y = 0;
 
+    TRI_UNROLL
     for(s32 i = 0; i != COUNT_OF(a->v); ++i)
     {
         const TexVert* t = (TexVert*)a->v[i];

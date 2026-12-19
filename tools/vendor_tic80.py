@@ -105,6 +105,10 @@ build is checked against frame by frame. patches/tic80-console.patch:
   memcpy is a byte loop). Pacman 80 calls spr() some 800 times a frame; drawTile's own
   time there fell by 43 % on the PC. The same frames in 112 carts and in
   tests/carts/tiles.lua, which draws tiles every way spr() and map() can.
+- TIC_TRI_UNROLL (core/draw.c): the triangles' loops over their three
+  vertices unrolled (#pragma GCC unroll 3), so the barycentric weights stay
+  in registers instead of being loaded, added and stored for every pixel of
+  the bounding box. ttri() with depth was 51 % of Car's console time.
 - TIC_BLIT_WORDS (core/core.c): the row blit's 8-byte loads and stores
   (a pair of pixels, a word of the screen) as two aligned 32-bit words. The
   console builds with -mno-unaligned-access, so memcpy() to a pointer of
