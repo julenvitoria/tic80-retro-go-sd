@@ -1,114 +1,107 @@
-# TIC-80 para la Game & Watch (retro-go SD)
+# TIC-80 para Game & Watch (Retro-Go SD)
 
-*[Read in English](README.md)*
+[English](README.md) | **Español**
 
-La consola de fantasía [TIC-80](https://tic80.com) como núcleo externo del
-firmware **retro-go SD**. Es el propio motor de TIC-80 (dibujo, chip de
-sonido, API de Lua), recortado para caber en la memoria de la consola y
-comprobado fotograma a fotograma contra el original en el PC.
+La consola de fantasía [TIC-80](https://tic80.com) como núcleo para la Game & Watch de Nintendo
+con el firmware **Retro-Go SD** de sylverb. Es el propio motor de TIC-80 (dibujo, chip de
+sonido, Lua), recortado para caber en la memoria de la consola y comprobado imagen a imagen
+contra el original en un PC.
 
-- **Cartuchos de Lua, y de Fennel y MoonScript**: `tools/tic_prep.py`
-  traduce esos dos a Lua en el PC, con sus propios compiladores, y la
-  consola los ejecuta como Lua. Los demás lenguajes (JavaScript, Wren,
-  Python...) no van incluidos: no cabrían junto a Lua.
-- **También cartuchos PRO**: sus ocho bancos se leen desde la flash, tal
-  como los escribe `tools/tic_prep.py`, y el código de más de 64 KB cabe una
-  vez compilado. Lo que sigue limitando es la memoria que use su Lua.
-- No trae juegos: los cartuchos son de sus autores. Las demos del propio
-  TIC-80 están en [tests/carts](tests/carts).
+No trae cartuchos: son de sus autores. En tic80.com e itch.io hay miles, la mayoría gratis.
 
-**Estado:** funciona en la consola (una Game & Watch de Zelda): de 123
-cartuchos probados en ella el 19-12-2026 van 121, 84 a 60 f/s, 22 entre 30 y
-59 y 15 por debajo de 30. Palette se reinicia sola; algunos cartuchos grandes
-se quedan sin memoria.
+## Qué hace falta
 
-## En la tarjeta SD
+- Una Game & Watch (Mario o Zelda) con el **firmware Retro-Go SD v2.0.0-rc1 o posterior**.
+  Las versiones anteriores no cargan núcleos desde `/cores/`.
+- De la [última versión](https://github.com/julenvitoria/tic80-retro-go-sd/releases/latest):
+  `tic80.bin`, y `tic80-tools-vX.Y.Z.zip` para preparar tus cartuchos en el PC.
 
-Hace falta el firmware retro-go SD v2.0.0-rc1 o posterior.
+## Instalación
 
-```
-/cores/tic80.bin              <- el núcleo
-/roms/tic80/tetris.tic        <- cada cartucho, como .tic
-```
+1. Copia `tic80.bin` en `/cores/` de la SD (al actualizar, sobrescribe el anterior).
+2. Prepara cada cartucho en el PC con `tic_prep.py` (va en el zip de herramientas; hace falta
+   Python 3 y `pip install lupa pillow`) y pon el `.tic` que escribe en `/roms/tic80/`:
 
-En el menú de retro-go aparece como la pestaña **TIC-80**.
+   ```
+   python3 tic_prep.py mijuego.png tetris.lua --out-dir SD/roms/tic80
+   ```
 
-## Preparar cartuchos
+   ```
+   /cores/tic80.bin              <- el núcleo
+   /roms/tic80/tetris.tic        <- cada cartucho, ya preparado
+   /covers/tic80/tetris.img      <- su carátula (la escribe tic_prep.py)
+   /data/tic80/                  <- las partidas de los cartuchos (las escribe el núcleo)
+   ```
 
-Los cartuchos vienen como `.tic`, `.png` o proyectos de texto (`.lua`);
-tic80.com e itch.io tienen miles, la mayoría gratis. El núcleo lee un `.tic`
-simple; [`tools/tic_prep.py`](tools/tic_prep.py) (Python 3 y `pip install
-lupa`) lo hace a partir de cualquiera de ellos:
+3. En el menú, los cartuchos están en la pestaña **TIC-80**.
 
-```
-python3 tools/tic_prep.py mijuego.png tetris.lua --out-dir sd/roms/tic80
-python3 tools/tic_prep.py mijuego.tic --info     # qué tiene, y qué no puede ejecutar el núcleo
-```
-
-Con lupa compila el código Lua en el PC: la consola ya no necesita ni el
-compilador de Lua ni el código fuente, y le quedan 100 KB o más al juego --
-los cartuchos grandes solo caben así; y el propio código compilado se
-ejecuta donde lo tiene la flash, sin copiarlo a memoria. Los gráficos, el
-mapa y los sonidos
-del cartucho se guardan tal como los tiene el motor en memoria, y se leen de
-la flash. Y si `--out-dir` es el `roms/tic80` de una tarjeta, la portada de
-cada cartucho va a `covers/tic80` para el menú.
-[docs/cartuchos.md](docs/cartuchos.md): los 30 cartuchos más jugados de
-tic80.com, probados.
+Un cartucho copiado tal como viene de internet puede no abrirse: `tic_prep.py` lo convierte a lo
+que lee el núcleo y compila su código, lo que deja mucha más memoria al juego. Formatos,
+lenguajes, cartuchos PRO y carátulas: [docs/preparar.md](docs/preparar.md).
 
 ## Controles
 
 | Game & Watch | TIC-80 |
 |---|---|
 | Cruceta | Cruceta |
-| A, B | A (Z), B (X) |
-| GAME, TIME (y START, SELECT en la consola de Zelda) | X (A), Y (S) |
-| PAUSE/SET | el menú de retro-go |
+| A, B | A, B |
+| GAME, TIME (y START, SELECT en la consola de Zelda) | X, Y |
+| PAUSE/SET | Menú de Retro-Go |
 
-Un cartucho que se juega con ratón tiene un puntero: la cruceta lo mueve
-(más rápido cuanto más rato se mantiene), A es el botón izquierdo y B el
-derecho. Aparece solo cuando el cartucho pide el ratón y no los botones (o
-dice `-- input: mouse`), y se va cuando pide los botones y no el ratón;
-**Mouse** en el menú de pausa lo fuerza a sí o a no (se guarda para ese cartucho).
+Los cartuchos que se juegan con ratón tienen un puntero que se mueve con la cruceta: A es el
+botón izquierdo y B el derecho. Aparece solo; la opción **Mouse** del menú de pausa lo fuerza a
+encendido o apagado. Detalles: [docs/raton.md](docs/raton.md).
 
-## Con qué puede contar un cartucho
+## Guardar partida
 
-- **Imagen:** 240x136 escalada a 320x181, con el color del borde arriba y
-  abajo.
-- **Sonido:** los cuatro canales a 44100 Hz, en mono.
-- **Partidas:** la memoria persistente del cartucho (`pmem`) se guarda en
-  `/data/tic80/<cartucho>.pmem`. Los save states de retro-go aún no están.
-- **Memoria:** unos 715 KB (lo que deja libre el firmware varía un poco) para el motor (135 KB de ellos) y los datos de Lua del
-  cartucho; los valores de Lua ocupan 12 bytes, no los 16 del ARM, y su
-  recolector de basura trabaja más deprisa cuando el montón va justo. La
-  mayoría caben; uno que guarde más datos se para con "not enough memory" (le
-  pasa a la demo grande `quest` de TIC-80, de 1,2 MB). De los 30 más
-  jugados de tic80.com van 22 y 7 se quedan sin memoria
-  ([docs/cartuchos.md](docs/cartuchos.md)).
-- No hay: teclado (el ratón es el puntero de la cruceta), el editor,
-  `fft()`/`vqt()` (leen silencio).
+Lo que guarda cada cartucho (su memoria persistente) se queda en `/data/tic80/` y se conserva
+al apagar. Los estados de guardado de Retro-Go (guardar en cualquier momento desde el menú de
+pausa) aún no funcionan.
 
-## Compilar
+## Compatibilidad
 
-```
-make            # build/ticrun: el motor en el PC, sin ventana
-make test       # el motor contra el original, fotograma a fotograma, y printf
-make -C port    # port/tic80.bin, con el compilador de Arm (GCC_PATH=...)
-```
+Probado en la consola, cartucho a cartucho, el 19-12-2026: de los 122 cartuchos de nuestra
+tarjeta de pruebas arrancan todos y 121 se juegan con normalidad:
 
-- [`third_party/`](third_party): el motor de TIC-80, Lua 5.3 y blip-buf tal
-  como vienen ([`tools/vendor_tic80.py`](tools/vendor_tic80.py)), más
-  [`patches/tic80-console.patch`](patches/tic80-console.patch): cada ahorro
-  de memoria tras un define que por defecto está apagado.
-- [`src/`](src): lo que comparten las dos versiones -- `snprintf` (la
-  biblioteca de C de la consola no escribe ni `%lld` ni decimales), los
-  números aleatorios de Lua, funciones vacías.
-- [`port/`](port): la parte de la consola -- pantalla, sonido, botones, la
-  memoria.
-- [`host/ticrun.c`](host/ticrun.c): el ejecutor de PC (huellas de cada
-  fotograma, imágenes PPM, WAV, un límite de memoria como el de la consola).
+| Velocidad | Cartuchos |
+|---|---|
+| 60 imágenes por segundo (velocidad completa) | 85 |
+| de 30 a 59 | 21 |
+| menos de 30 | 15 |
+
+La lista completa, con la velocidad de cada uno: [docs/cartuchos.md](docs/cartuchos.md).
+
+## Limitaciones conocidas
+
+- **Cartuchos lentos.** 15 cartuchos van a menos de 30 imágenes por segundo. La mayoría son
+  juegos en 3D (pasillos, paisajes, circuitos) cuyo propio código Lua hace las cuentas del
+  dibujo. El procesador de la consola es mucho más lento que el de un PC, y todo el coste está
+  en ese código. Cuáles son y por qué:
+  [docs/cartuchos.md](docs/cartuchos.md#cartuchos-lentos).
+- **Cartuchos que no caben en memoria.** El juego tiene unos 700 KB. Doom80, FPS80, Nibiruman
+  2080 y A Spell of Snow necesitan más y se paran con «not enough memory» (A Spell of Snow a
+  los dos minutos, más o menos).
+- **Palette** se cierra al pulsar B: lo hace su propio código, y en la consola el cartucho
+  vuelve a empezar.
+- **Solo cartuchos de Lua**, y de Fennel y MoonScript (`tic_prep.py` los traduce a Lua).
+  JavaScript, Wren, Python y los demás no cabrían junto a Lua.
+- **Sin teclado ni estudio**: los cartuchos en los que hay que escribir no se pueden jugar.
+  `fft()` y `vqt()` leen silencio.
+- **Sin estados de guardado** por ahora (ver Guardar partida).
+
+¿Has encontrado un fallo? Abre un issue en GitHub con el nombre del cartucho, de dónde lo has
+sacado y una foto.
+
+## Más información
+
+- [Preparar cartuchos](docs/preparar.md): `tic_prep.py`, formatos, lenguajes, cartuchos PRO,
+  carátulas.
+- [Cartuchos con ratón](docs/raton.md).
+- [Cartuchos probados](docs/cartuchos.md): la lista completa y los lentos.
+- [Detalles técnicos y compilación](docs/tecnico.md): memoria, imagen, sonido, cómo se compila
+  y se prueba.
 
 ## Licencia
 
-GPL v2, como retro-go ([COPYING](COPYING)). TIC-80 y Lua son MIT, blip-buf
-LGPL 2.1 y TLSF BSD: sus licencias están en `third_party/`.
+GPL v2, como Retro-Go ([COPYING](COPYING)). TIC-80 y Lua son MIT, blip-buf LGPL 2.1, TLSF BSD:
+sus licencias están en `third_party/`.
