@@ -579,6 +579,24 @@ static void *heap_block(void *p, size_t n, size_t cap, size_t *out)
     return (void *)a;
 }
 
+/* The whole data cache written back and emptied, line by line: the M7's
+   CSSELR picks the L1 data cache, CCSIDR says its shape (the H7B0's: 4 ways
+   of 128 lines of 32 bytes) and each write to DCCISW does one line */
+static void __attribute__((noinline)) dcache_empty(void)
+{
+    volatile uint32_t *const csselr = (volatile uint32_t *)0xE000ED84;
+    volatile uint32_t *const ccsidr = (volatile uint32_t *)0xE000ED80;
+    volatile uint32_t *const dccisw = (volatile uint32_t *)0xE000EF74;
+    *csselr = 0;
+    __asm volatile("dsb");
+    uint32_t shape = *ccsidr;
+    uint32_t line_bits = (shape & 7) + 4, last_way = (shape >> 3) & 0x3ff, last_set = (shape >> 13) & 0x7fff;
+    uint32_t way_bits = last_way ? __builtin_clz(last_way) : 0;
+    for (uint32_t set = 0; set <= last_set; set++)
+        for (uint32_t way = 0; way <= last_way; way++) *dccisw = way << way_bits | set << line_bits;
+    __asm volatile("dsb\n\tisb");
+}
+
 void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
 {
     (void)load; (void)save_slot;
@@ -638,6 +656,11 @@ void app_main(uint8_t load, uint8_t start_paused, int8_t save_slot)
     uint32_t size = ACTIVE_FILE->size;
     const uint8_t *data = odroid_overlay_cache_file_in_flash(ACTIVE_FILE->path, &size, false);
     if (!data || size < 4) fail("cannot read", ACTIVE_FILE->path);
+    /* A precaution, never seen in this core: a line of the data cache read
+       from that flash before the copy would still hold what was there before
+       (another core's first read after a copy once gave the previous game's
+       header) */
+    dcache_empty();
     tic_stage = ST_CACHED;
 
     rows_init();
