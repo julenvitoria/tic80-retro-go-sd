@@ -9,6 +9,11 @@ contra el original en un PC.
 
 No trae cartuchos: son de sus autores. En tic80.com e itch.io hay miles, la mayoría gratis.
 
+**Contenido:** [Qué hace falta](#qué-hace-falta) · [Instalación](#instalación) ·
+[Controles](#controles) · [Guardar partida](#guardar-partida) ·
+[Compatibilidad](#compatibilidad) · [Limitaciones conocidas](#limitaciones-conocidas) ·
+[Guías](#guías) · [Licencia](#licencia)
+
 ## Qué hace falta
 
 - Una Game & Watch (Mario o Zelda) con el **firmware Retro-Go SD v2.0.0-rc1 o posterior**.
@@ -60,8 +65,9 @@ pausa) aún no funcionan.
 
 ## Compatibilidad
 
-Probado en la consola, cartucho a cartucho, el 19-12-2026: de los 122 cartuchos de nuestra
-tarjeta de pruebas arrancan todos y 121 se juegan con normalidad:
+Probado en la consola, cartucho a cartucho: de los 122 cartuchos de nuestra tarjeta de pruebas
+arrancan todos y 121 se juegan con normalidad. Las velocidades se midieron con la v0.2.1; con la
+v0.2.2, la versión actual, van igual:
 
 | Velocidad | Cartuchos |
 |---|---|
@@ -87,19 +93,19 @@ La lista completa, con la velocidad de cada uno: [docs/cartuchos.md](docs/cartuc
   JavaScript, Wren, Python y los demás no cabrían junto a Lua.
 - **Sin teclado ni estudio**: los cartuchos en los que hay que escribir no se pueden jugar.
   `fft()` y `vqt()` leen silencio.
-- **Sin estados de guardado** por ahora (ver Guardar partida).
+- **Sin estados de guardado** por ahora (ver [Guardar partida](#guardar-partida)).
 
 ¿Has encontrado un fallo? Abre un issue en GitHub con el nombre del cartucho, de dónde lo has
 sacado y una foto.
 
-## Más información
+## Guías
 
-- [Preparar cartuchos](docs/preparar.md): `tic_prep.py`, formatos, lenguajes, cartuchos PRO,
-  carátulas.
-- [Cartuchos con ratón](docs/raton.md).
-- [Cartuchos probados](docs/cartuchos.md): la lista completa y los lentos.
-- [Detalles técnicos y compilación](docs/tecnico.md): memoria, imagen, sonido, cómo se compila
-  y se prueba.
+| Página | Qué trae |
+|---|---|
+| [Preparar cartuchos](docs/preparar.md) | `tic_prep.py`, formatos, lenguajes, cartuchos PRO, carátulas |
+| [Cartuchos con ratón](docs/raton.md) | El puntero, cuándo aparece, la opción **Mouse** |
+| [Cartuchos probados](docs/cartuchos.md) | La lista completa con la velocidad de cada uno, y los lentos |
+| [Detalles técnicos y compilación](docs/tecnico.md) | Memoria, imagen, sonido, cómo se compila y se prueba |
 
 ## Licencia
 

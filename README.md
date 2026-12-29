@@ -9,6 +9,10 @@ trimmed to fit the console's memory and checked frame by frame against the origi
 No carts are included: carts belong to their authors. tic80.com and itch.io have thousands,
 most of them free.
 
+**Contents:** [What you need](#what-you-need) · [Installation](#installation) ·
+[Controls](#controls) · [Saving](#saving) · [Compatibility](#compatibility) ·
+[Known limitations](#known-limitations) · [Guides](#guides) · [Licence](#licence)
+
 ## What you need
 
 - A Game & Watch (Mario or Zelda) with the **Retro-Go SD firmware v2.0.0-rc1 or later**.
@@ -59,8 +63,8 @@ Retro-Go's save states (saving anywhere from the pause menu) are not supported y
 
 ## Compatibility
 
-Tried on the console, cart by cart, on 2026-12-19: of the 122 carts on our test card all
-start, and 121 play normally:
+Tried on the console, cart by cart: of the 122 carts on our test card all start, and 121 play
+normally. The speeds were measured with v0.2.1; v0.2.2, the current version, runs them the same:
 
 | Speed | Carts |
 |---|---|
@@ -85,17 +89,18 @@ The full list, with each cart's speed: [docs/carts.md](docs/carts.md).
   JavaScript, Wren, Python and the rest would not fit next to Lua.
 - **No keyboard and no studio**: carts that need typing cannot be played. `fft()` and `vqt()`
   read silence.
-- **No save states** yet (see Saving).
+- **No save states** yet (see [Saving](#saving)).
 
 Found a bug? Open an issue on GitHub with the cart's name, where you got it, and a photo.
 
-## More
+## Guides
 
-- [Preparing carts](docs/preparing.md): `tic_prep.py`, formats, languages, PRO carts, covers.
-- [Mouse carts](docs/mouse.md).
-- [Tried carts](docs/carts.md): the full list and the slow ones.
-- [Technical details and building](docs/technical.md): memory, picture, sound, how it is built
-  and tested.
+| Page | What is in it |
+|---|---|
+| [Preparing carts](docs/preparing.md) | `tic_prep.py`, formats, languages, PRO carts, covers |
+| [Mouse carts](docs/mouse.md) | The pointer, when it appears, the **Mouse** option |
+| [Tried carts](docs/carts.md) | The full list with each speed, and the slow ones |
+| [Technical details and building](docs/technical.md) | Memory, picture, sound, how it is built and tested |
 
 ## Licence
 
